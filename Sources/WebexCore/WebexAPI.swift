@@ -53,10 +53,10 @@ public final class WebexAPI: WebexBackend {
         return member.person
     }
 
-    public func listMessages(roomId: String, max: Int = 50) async throws -> [Message] {
-        let page: ItemsDTO<MessageDTO> = try await request("GET", path: "messages", query: [
-            "roomId": roomId, "max": String(max),
-        ])
+    public func listMessages(roomId: String, before: String? = nil, max: Int = 50) async throws -> [Message] {
+        var query = ["roomId": roomId, "max": String(max)]
+        query["beforeMessage"] = before
+        let page: ItemsDTO<MessageDTO> = try await request("GET", path: "messages", query: query)
         return page.items.map(\.model).sorted { $0.created < $1.created }
     }
 

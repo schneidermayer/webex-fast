@@ -15,7 +15,7 @@ public protocol WebexBackend: Sendable {
     func createSpace(title: String, teamId: String?) async throws -> Space
     func members(roomId: String) async throws -> [Person]
     func invite(email: String, roomId: String) async throws -> Person
-    func listMessages(roomId: String, max: Int) async throws -> [Message]
+    func listMessages(roomId: String, before: String?, max: Int) async throws -> [Message]
     func sendMessage(to recipient: Recipient, text: String, parentId: String?) async throws -> Message
     func editMessage(id: String, roomId: String, text: String) async throws -> Message
     func deleteMessage(id: String, roomId: String) async throws

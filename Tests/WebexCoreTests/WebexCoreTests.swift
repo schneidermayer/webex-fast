@@ -201,6 +201,52 @@ struct WebexCoreTests {
     }
 
     @MainActor
+    @Test func olderMessagesAndOrphanedReplies() async throws {
+        let demo = DemoBackend()
+        let store = AppStore(backend: demo)
+        let room = "dm-elena"
+        let root = await demo.sendMessage(to: .space(room), text: "Root", parentId: nil)
+        for i in 1...100 {
+            _ = await demo.sendMessage(to: .space(room), text: "\(i)", parentId: root.id)
+        }
+        await store.bootstrap(forceDemo: true)
+        #expect(store.currentMessages.count == 100)
+        #expect(store.canLoadEarlier)
+        #expect(MessageThread.group(store.currentMessages).count == 100)
+
+        await store.loadMessages(for: room, earlier: true)
+        #expect(!store.canLoadEarlier)
+        let threads = MessageThread.group(store.currentMessages)
+        #expect(threads.last?.root == root)
+        #expect(threads.last?.replies.count == 100)
+        await store.deleteMessage(root)
+        #expect(MessageThread.group(store.currentMessages).last?.root.text == "100")
+    }
+
+    @MainActor
+    @Test func editingPreservesDraftAndFailuresKeepText() async throws {
+        let store = AppStore()
+        await store.bootstrap(forceDemo: true)
+        let own = try #require(store.currentMessages.first { $0.personId == store.me.id })
+        store.updateDraft("Unsent draft", for: own.roomId)
+        store.beginEditing(own)
+        store.editText = "Corrected"
+        await store.submitComposer()
+        #expect(store.currentMessages.first { $0.id == own.id }?.text == "Corrected")
+        #expect(store.drafts[own.roomId] == "Unsent draft")
+        #expect(store.editingMessage == nil)
+        await store.deleteMessage(own)
+        store.beginEditing(own)
+        store.editText = "Keep this"
+        await store.submitComposer()
+        #expect(store.errorBanner != nil)
+        #expect(store.editText == "Keep this")
+        #expect(store.editingMessage == own)
+        store.beginEditing(nil)
+        #expect(store.drafts[own.roomId] == "Unsent draft")
+    }
+
+    @MainActor
     @Test func directMessageAndMembership() async throws {
         let store = AppStore()
         await store.bootstrap(forceDemo: true)

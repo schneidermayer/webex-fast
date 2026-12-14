@@ -27,7 +27,13 @@ public final class AppStore {
     public var messagesBySpace: [String: [Message]] = [:]
     public var drafts: [String: String] = [:]
     public var replyingTo: Message?
-    public var editingMessage: Message?
+    public private(set) var editingMessage: Message?
+    public var editText = ""
+    public private(set) var sending = Set<String>()
+    public private(set) var loading = Set<String>()
+    private var hasEarlier = Set<String>()
+    private var loaded = Set<String>()
+    private static let pageSize = 100
     public var meetings: [Meeting] = []
     public var activeCall: CallSession?
     public var incomingCall: CallSession?
@@ -50,6 +56,11 @@ public final class AppStore {
 
     public var selectedSpace: Space? {
         spaces.first { $0.id == selectedSpaceId }
+    }
+
+    public var canLoadEarlier: Bool {
+        guard let id = selectedSpaceId else { return false }
+        return hasEarlier.contains(id)
     }
 
     public var currentMessages: [Message] {
@@ -167,73 +178,99 @@ public final class AppStore {
             spaces[idx].unreadCount = 0
             cache.saveSpaces([spaces[idx]], replacingAll: false)
         }
-        await loadMessages(for: space.id)
+        if !loaded.contains(space.id) { await loadMessages(for: space.id) }
     }
 
-    public func loadMessages(for roomId: String) async {
+    public func loadMessages(for roomId: String, earlier: Bool = false) async {
+        guard loading.insert(roomId).inserted else { return }
         let session = cache
+        defer { if session === cache { loading.remove(roomId) } }
         if messagesBySpace[roomId] == nil {
-            let cached = cache.loadMessages(roomId: roomId)
-            if !cached.isEmpty { messagesBySpace[roomId] = cached }
+            messagesBySpace[roomId] = cache.loadMessages(roomId: roomId, limit: Self.pageSize)
         }
-        do {
-            let fresh = try await backend.listMessages(roomId: roomId, max: 100)
-            guard cache === session, fresh != messagesBySpace[roomId] else { return }
-            messagesBySpace[roomId] = fresh
-            cache.saveMessages(fresh)
-        } catch {
-            guard cache === session else { return }
-            errorBanner = error.localizedDescription
+        let previous = messagesBySpace[roomId] ?? []
+        let before = earlier ? previous.first : nil
+        let page = await perform { try await $0.listMessages(roomId: roomId, before: before?.id, max: Self.pageSize) }
+        guard session === cache else { return }
+        let batch = page ?? cache.loadMessages(roomId: roomId, before: before, limit: Self.pageSize)
+        if batch.count == Self.pageSize { hasEarlier.insert(roomId) } else { hasEarlier.remove(roomId) }
+        if page != nil { loaded.insert(roomId) }
+
+        let current = messagesBySpace[roomId] ?? []
+        if earlier {
+            let ids = Set(current.map(\.id))
+            let older = batch.filter { !ids.contains($0.id) }
+            messagesBySpace[roomId] = older + current
+            if page != nil { cache.saveMessages(older) }
+            return
         }
+        guard page != nil, batch != current else { return }
+
+        let old = Dictionary(uniqueKeysWithValues: previous.map { ($0.id, $0) })
+        let ids = Set(batch.map(\.id))
+        let oldest = batch.count == Self.pageSize ? batch.first?.created : nil
+        var merged = current.filter { message in
+            if ids.contains(message.id) { return false }
+            if old[message.id] == nil || message.created < (oldest ?? .distantPast) { return true }
+            cache.deleteMessage(id: message.id)
+            return false
+        }
+        merged += batch
+        messagesBySpace[roomId] = merged.sorted { $0.created < $1.created }
+        cache.saveMessages(batch.filter { old[$0.id] != $0 })
     }
 
     public func updateDraft(_ text: String, for roomId: String) {
         guard drafts[roomId] != text else { return }
-        drafts[roomId] = text
+        drafts[roomId] = text.isEmpty ? nil : text
         cache.saveDraft(roomId: roomId, text: text)
     }
 
+    public func beginEditing(_ message: Message?) {
+        editingMessage = message
+        editText = message?.text ?? ""
+        replyingTo = nil
+    }
+
     public func submitComposer() async {
-        guard let roomId = selectedSpaceId else { return }
-        let text = (drafts[roomId] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard let roomId = selectedSpaceId, !sending.contains(roomId) else { return }
+        let text = editingMessage == nil ? drafts[roomId] ?? "" : editText
+        guard !text.trimmed.isEmpty else { return }
+        let session = cache
+        sending.insert(roomId)
+        defer { if session === cache { sending.remove(roomId) } }
 
         if let editing = editingMessage {
-            await editMessage(editing, newText: text)
-            editingMessage = nil
-            updateDraft("", for: roomId)
+            if await editMessage(editing, newText: text.trimmed), editingMessage == editing, text == editText {
+                beginEditing(nil)
+            }
             return
         }
 
-        let parentId = replyingTo?.parentId ?? replyingTo?.id
-        replyingTo = nil
-        updateDraft("", for: roomId)
-
-        do {
-            let sent = try await backend.sendMessage(to: .space(roomId), text: text, parentId: parentId)
-            appendMessage(sent)
-        } catch {
-            updateDraft(text, for: roomId)
-            errorBanner = error.localizedDescription
-        }
+        let reply = replyingTo
+        let parent = reply?.parentId ?? reply?.id
+        guard let sent = await perform({
+            try await $0.sendMessage(to: .space(roomId), text: text.trimmed, parentId: parent)
+        }) else { return }
+        appendMessage(sent)
+        if drafts[roomId] == text { updateDraft("", for: roomId) }
+        if replyingTo == reply { replyingTo = nil }
     }
 
-    public func editMessage(_ message: Message, newText: String) async {
-        do {
-            let updated = try await backend.editMessage(id: message.id, roomId: message.roomId, text: newText)
-            handle(.messageUpdated(updated))
-        } catch {
-            errorBanner = error.localizedDescription
-        }
+    @discardableResult
+    public func editMessage(_ message: Message, newText: String) async -> Bool {
+        guard message.personId == me.id, !newText.trimmed.isEmpty, let updated = await perform({
+            try await $0.editMessage(id: message.id, roomId: message.roomId, text: newText)
+        }) else { return false }
+        handle(.messageUpdated(updated))
+        return true
     }
 
     public func deleteMessage(_ message: Message) async {
-        do {
-            try await backend.deleteMessage(id: message.id, roomId: message.roomId)
-            handle(.messageDeleted(id: message.id, roomId: message.roomId))
-        } catch {
-            errorBanner = error.localizedDescription
-        }
+        guard message.personId == me.id, await perform({
+            try await $0.deleteMessage(id: message.id, roomId: message.roomId)
+        }) != nil else { return }
+        handle(.messageDeleted(id: message.id, roomId: message.roomId))
     }
 
     private func perform<T>(_ action: (any WebexBackend) async throws -> T) async -> T? {
@@ -411,6 +448,11 @@ public final class AppStore {
         editingMessage = nil
         replyingTo = nil
         messagesBySpace = [:]
+        loading = []
+        sending = []
+        loaded = []
+        hasEarlier = []
+        editText = ""
         search("")
         teams = cache.loadTeams()
         spaces = cache.loadSpaces()
@@ -443,6 +485,8 @@ public final class AppStore {
             }
             cache.saveMessages([msg])
         case .messageDeleted(let id, let roomId):
+            if replyingTo?.id == id { replyingTo = nil }
+            if editingMessage?.id == id { beginEditing(nil) }
             messagesBySpace[roomId]?.removeAll { $0.id == id }
             cache.deleteMessage(id: id)
         case .spaceUpdated(let space):

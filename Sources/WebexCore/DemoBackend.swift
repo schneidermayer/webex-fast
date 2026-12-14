@@ -146,8 +146,10 @@ public actor DemoBackend: WebexBackend {
         return space.id
     }
 
-    public func listMessages(roomId: String, max: Int = 50) async throws -> [Message] {
-        Array((messages[roomId] ?? []).suffix(max))
+    public func listMessages(roomId: String, before: String? = nil, max: Int = 50) -> [Message] {
+        let history = messages[roomId] ?? []
+        let end = history.firstIndex { $0.id == before } ?? history.endIndex
+        return Array(history[..<end].suffix(max))
     }
 
     public func sendMessage(to recipient: Recipient, text: String, parentId: String?) -> Message {

@@ -114,6 +114,21 @@ public struct Message: Identifiable, Hashable, Sendable, Codable {
     }
 }
 
+public struct MessageThread: Identifiable {
+    public let root: Message
+    public let replies: [Message]
+    public var id: String { root.id }
+
+    public static func group(_ messages: [Message]) -> [Self] {
+        let ids = Set(messages.map(\.id))
+        let replies = Dictionary(grouping: messages, by: \.parentId)
+        return messages.compactMap { message in
+            if let parent = message.parentId, ids.contains(parent) { return nil }
+            return Self(root: message, replies: replies[message.id] ?? [])
+        }
+    }
+}
+
 public enum MeetingState: String, Sendable, Codable {
     case scheduled, inProgress, ended
 }

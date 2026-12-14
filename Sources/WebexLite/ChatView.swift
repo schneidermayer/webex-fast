@@ -6,16 +6,6 @@ struct ChatView: View {
     let space: Space
     @State private var showSearch = false
 
-    private var orderedMessages: [Message] {
-        let threads = Dictionary(grouping: store.currentMessages, by: \.parentId)
-        var ordered: [Message] = []
-        for root in threads[nil] ?? [] {
-            ordered.append(root)
-            if let replies = threads[root.id] { ordered.append(contentsOf: replies) }
-        }
-        return ordered
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -118,23 +108,23 @@ struct ChatView: View {
     // MARK: - Timeline
 
     private var timeline: some View {
-        let messages = orderedMessages
+        let messages = MessageThread.group(store.currentMessages).flatMap { [$0.root] + $0.replies }
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
+                    if store.canLoadEarlier {
+                        Button("Load earlier messages") { Task { await store.loadMessages(for: space.id, earlier: true) } }
+                            .disabled(store.loading.contains(space.id))
+                    }
                     ForEach(messages) { message in
                         MessageRow(
                             message: message,
                             isOwn: message.personId == store.me.id,
                             onReply: {
+                                store.beginEditing(nil)
                                 store.replyingTo = message
-                                store.editingMessage = nil
                             },
-                            onEdit: {
-                                store.editingMessage = message
-                                store.replyingTo = nil
-                                store.updateDraft(message.text, for: space.id)
-                            },
+                            onEdit: { store.beginEditing(message) },
                             onDelete: { Task { await store.deleteMessage(message) } }
                         )
                     }
@@ -152,7 +142,12 @@ struct ChatView: View {
     // MARK: - Composer
 
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        @Bindable var store = store
+        let input = store.editingMessage == nil ? Binding(
+            get: { store.drafts[space.id] ?? "" },
+            set: { store.updateDraft($0, for: space.id) }
+        ) : $store.editText
+        return VStack(alignment: .leading, spacing: 6) {
             if let reply = store.replyingTo {
                 HStack(spacing: 6) {
                     Image(systemName: "arrowshape.turn.up.left.fill").font(.caption)
@@ -167,8 +162,7 @@ struct ChatView: View {
                     Text("Editing message").font(.caption)
                     Spacer()
                     Button("Cancel") {
-                        store.editingMessage = nil
-                        store.updateDraft("", for: space.id)
+                        store.beginEditing(nil)
                     }
                     .font(.caption)
                     .buttonStyle(.borderless)
@@ -180,10 +174,7 @@ struct ChatView: View {
             HStack(spacing: 8) {
                 TextField(
                     "Message \(space.title) as \(store.me.displayName)…",
-                    text: Binding(
-                        get: { store.drafts[space.id] ?? "" },
-                        set: { store.updateDraft($0, for: space.id) }
-                    ),
+                    text: input,
                     axis: .vertical
                 )
                 .lineLimit(1...5)
@@ -196,7 +187,7 @@ struct ChatView: View {
                     Image(systemName: store.editingMessage == nil ? "paperplane.fill" : "checkmark")
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled((store.drafts[space.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(input.wrappedValue.trimmed.isEmpty || store.sending.contains(space.id))
             }
         }
         .padding(12)
