@@ -85,7 +85,9 @@ public final class AppStore {
             return
         }
         hasKeychainToken = environment == nil
-        if await connectLive(token: token, persistToken: false) { return }
+        if environment == nil, let saved = WebexSession.decode(token) {
+            if await connect(WebexAPI(login: saved), persistToken: false) { return }
+        } else if await connectLive(token: token, persistToken: false) { return }
         let failure = errorBanner
         await startSession()
         errorBanner = failure
@@ -110,7 +112,15 @@ public final class AppStore {
         return await connect(WebexAPI(token: token.trimmed), persistToken: persistToken)
     }
 
-    func connect(_ api: WebexAPI, persistToken: Bool) async -> Bool {
+    public func signIn(_ login: WebexLogin, callback: URL) async throws -> Bool {
+        let session = try await login.exchange([
+            "grant_type": "authorization_code", "code": try login.code(from: callback),
+            "redirect_uri": WebexLogin.redirect, "code_verifier": login.verifier,
+        ])
+        return try await connect(WebexAPI(login: session), persistToken: true, credential: session.stored)
+    }
+
+    func connect(_ api: WebexAPI, persistToken: Bool, credential: String? = nil) async -> Bool {
         let previous = cache
         do {
             let user: Person
@@ -118,20 +128,20 @@ public final class AppStore {
             do {
                 user = try await api.me()
             } catch let error as URLError where !persistToken && error.isOffline {
-                guard let saved = CachedAccount.load(from: accountFile, token: api.token) else { throw error }
+                guard let saved = CachedAccount.load(from: accountFile, token: api.cacheKey) else { throw error }
                 user = saved
                 offline = true
             }
             guard cache === previous else { return false }
             let next = try CacheStore(path: CacheStore.defaultPath(accountId: user.id, directory: directory))
             if persistToken {
-                guard KeychainToken.save(api.token) else {
+                guard KeychainToken.save(credential ?? api.token) else {
                     throw WebexError.invalidInput("Couldn’t save the Webex token to Keychain.")
                 }
                 hasKeychainToken = true
             }
             if !offline {
-                let profile = CachedAccount(user: user, token: api.token)
+                let profile = CachedAccount(user: user, token: api.cacheKey)
                 try? JSONEncoder().encode(profile).write(to: accountFile, options: .atomic)
             }
             cache = next

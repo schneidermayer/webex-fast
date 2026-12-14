@@ -17,7 +17,11 @@ Demo mode runs in memory. Use the **Demo** menu to simulate messages and incomin
 
 ## Connect
 
-Open Settings (`⌘,`) and enter a [Webex token](https://developer.webex.com/). Personal and OAuth tokens are stored in Keychain. `WEBEX_ACCESS_TOKEN` overrides the saved token.
+Open Settings (`⌘,`) and choose **Sign in with Webex**. The system browser handles Webex login, SSO and MFA. It may reuse a browser session. The official desktop app’s credentials stay separate.
+
+For the first sign-in, [register your own integration](https://developer.webex.com/my-apps/new/integration) with redirect URI `com.schneidermayer.webex-lite://oauth/callback` and scopes `spark:all meeting:schedules_read meeting:schedules_write`. These grant full user account access and meeting scheduling. Enter the client ID and secret locally in Settings. Never distribute the secret with a build. Your organization may require approval.
+
+The app saves the integration and tokens in Keychain after successful sign-in and refreshes access automatically. Sign Out removes the local credentials. To use a manual [Webex token](https://developer.webex.com/), expand **Use an access token**. `WEBEX_ACCESS_TOKEN` overrides saved credentials at launch.
 
 Space calls use [ad hoc Webex meetings](https://developer.webex.com/meeting/docs/api/v1/meetings/create-a-meeting) and require `spark:all`. Live meetings open in WebKit. Use the meeting page to share your screen or raise your hand.
 

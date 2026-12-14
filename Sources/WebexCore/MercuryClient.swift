@@ -2,6 +2,7 @@ import Foundation
 
 struct MercuryClient: Sendable {
     let token: String
+    let tokens: SessionTokens?
     let session: URLSession
 
     func run(onEvent: @Sendable (WebexEvent) -> Void) async throws {
@@ -28,7 +29,7 @@ struct MercuryClient: Sendable {
         struct Device: Decodable { let webSocketUrl: URL }
         var request = URLRequest(url: URL(string: "https://wdm-a.wbx2.com/wdm/api/v1/devices")!)
         request.httpMethod = "POST"
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(try await tokens?.access() ?? token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode([
             "deviceName": "webex-lite", "deviceType": "DESKTOP", "model": "macOS",
@@ -50,7 +51,7 @@ struct MercuryClient: Sendable {
             socket.cancel(with: .goingAway, reason: nil)
         }
         try await socket.sendJSON([
-            "id": UUID().uuidString, "type": "authorization", "data": ["token": "Bearer \(token)"],
+            "id": UUID().uuidString, "type": "authorization", "data": ["token": "Bearer \(try await tokens?.access() ?? token)"],
         ])
         heartbeat = socket.pingAfterDelay()
         while !Task.isCancelled {

@@ -49,7 +49,9 @@ struct WebexLiteApp: App {
                     delegate.store = store
                     store.onUnread = delegate.notify
                     store.onRead = delegate.dismiss
-                    await store.bootstrap(forceDemo: CommandLine.arguments.contains("--demo"))
+                    let demo = CommandLine.arguments.contains("--demo")
+                    await store.bootstrap(forceDemo: demo)
+                    if !demo, store.mode == .demo, panels.sheet == nil { panels.sheet = .account }
                     delegate.openNotification()
                 }
                 .onChange(of: store.unreadCount, initial: true) { _, count in

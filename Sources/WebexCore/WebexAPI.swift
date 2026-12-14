@@ -4,11 +4,31 @@ public final class WebexAPI: WebexBackend {
     public static let defaultBaseURL = URL(string: "https://webexapis.com/v1")!
 
     let token: String
+    private let tokens: SessionTokens?
+    let cacheKey: String
+
+    init(login: WebexSession) {
+        token = login.access
+        cacheKey = login.id.uuidString
+        tokens = SessionTokens(login)
+        baseURL = Self.defaultBaseURL
+        session = URLSession(configuration: .ephemeral)
+    }
+
+    private func authorized(_ request: URLRequest) async throws -> URLRequest {
+        guard let tokens else { return request }
+        var request = request
+        request.setValue("Bearer \(try await tokens.access())", forHTTPHeaderField: "Authorization")
+        return request
+    }
+
     private let baseURL: URL
     private let session: URLSession
 
     public init(token: String, baseURL: URL = defaultBaseURL, session: URLSession = URLSession(configuration: .ephemeral)) {
         self.token = token
+        tokens = nil
+        cacheKey = token
         self.baseURL = baseURL
         self.session = session
     }
@@ -105,7 +125,7 @@ public final class WebexAPI: WebexBackend {
             try upload.write(file, fields: body)
             var request = try makeRequest("POST", path: "messages")
             request.setValue("multipart/form-data; boundary=\(upload.boundary)", forHTTPHeaderField: "Content-Type")
-            let (data, response) = try await session.upload(for: request, fromFile: upload.body)
+            let (data, response) = try await session.upload(for: authorized(request), fromFile: upload.body)
             _ = try checked(response, data: data)
             return try JSONDecoder().decode(MessageDTO.self, from: data).model
         }
@@ -210,7 +230,7 @@ public final class WebexAPI: WebexBackend {
     }
 
     public func events() -> AsyncStream<WebexEvent> {
-        let mercury = MercuryClient(token: token, session: session)
+        let mercury = MercuryClient(token: token, tokens: tokens, session: session)
         return AsyncStream { continuation in
             let task = Task {
                 do {
@@ -288,7 +308,7 @@ public final class WebexAPI: WebexBackend {
 
     @discardableResult
     private func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.data(for: authorized(request))
         return (data, try checked(response, data: data))
     }
 
