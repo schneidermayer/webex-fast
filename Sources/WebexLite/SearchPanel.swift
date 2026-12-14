@@ -46,15 +46,13 @@ struct SearchPanel: View {
                         .font(.title3)
                         .textFieldStyle(.plain)
                         .focused($focused)
-                        .onChange(of: query) { _, value in
-                            index = 0
-                            store.search(value, inRoomOnly: panels.searchRoom != nil)
-                        }
+                        .onChange(of: query, refresh)
+                        .onChange(of: panels.searchRoom, refresh)
                         .onSubmit {
                             let current = results
                             if current.indices.contains(index) { select(current[index]) }
                         }
-                        .onKeyPress(.downArrow) { index = min(index + 1, max(hits.count - 1, 0)); return .handled }
+                        .onKeyPress(.downArrow) { index = min(index + 1, max(results.count - 1, 0)); return .handled }
                         .onKeyPress(.upArrow) { index = max(index - 1, 0); return .handled }
                     Button("Esc") { close() }.buttonStyle(.borderless).keyboardShortcut(.cancelAction)
                 }.padding(16)
@@ -127,6 +125,11 @@ struct SearchPanel: View {
             Task { await store.navigate(.meetings) }
         case .email(let email): panels.sheet = .space(.direct, email: email)
         }
+    }
+
+    private func refresh() {
+        index = 0
+        store.search(query, in: panels.searchRoom)
     }
 
     private func close() { panels.searching = false }

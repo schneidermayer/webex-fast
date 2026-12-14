@@ -14,9 +14,8 @@ extension AppStore {
         await cache.sharedContent(roomId: roomId)
     }
 
-    public func search(_ query: String, inRoomOnly: Bool = false) {
-        guard !query.trimmed.isEmpty else { searchResults = []; return }
-        searchResults = cache.searchMessages(query: query, roomId: inRoomOnly ? selectedSpaceId : nil)
+    public func search(_ query: String, in roomId: String? = nil) {
+        searchResults = cache.searchMessages(query: query, roomId: roomId)
     }
 
     public func reveal(_ message: Message) async {

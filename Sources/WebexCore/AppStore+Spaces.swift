@@ -125,7 +125,7 @@ extension AppStore {
         guard let index = spaces.firstIndex(where: { $0.id == id }), (spaces[index].unreadCount > 0) != unread else { return }
         spaces[index].unreadCount = unread ? 1 : 0
         if !unread { onRead?(id) }
-        cache.saveSpaces([spaces[index]], replacingAll: false)
+        cache.setUnreadCount(spaces[index].unreadCount, roomId: id)
     }
 
     public func navigate(_ destination: NavSection) async {
@@ -278,11 +278,10 @@ extension AppStore {
     func upsertSpace(_ space: Space) {
         if let idx = spaces.firstIndex(where: { $0.id == space.id }) {
             guard spaces[idx] != space else { return }
-            spaces[idx] = space
-        } else {
-            spaces.append(space)
+            spaces.remove(at: idx)
         }
-        spaces.sort { $0.lastActivity > $1.lastActivity }
+        let index = spaces.firstIndex { $0.lastActivity < space.lastActivity } ?? spaces.endIndex
+        spaces.insert(space, at: index)
         cache.saveSpaces([space], replacingAll: false)
     }
 }

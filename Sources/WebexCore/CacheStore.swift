@@ -153,6 +153,10 @@ public final class CacheStore: @unchecked Sendable {
         }
     }
 
+    func setUnreadCount(_ count: Int, roomId: String) {
+        executeBound("UPDATE spaces SET unread_count = ? WHERE id = ?", String(count), roomId)
+    }
+
     public func loadSpaces() -> [Space] {
         let sql = """
             SELECT id, title, kind, team_id, last_activity, unread_count, is_locked, members_json, public_description, is_read_only
@@ -397,8 +401,9 @@ public final class CacheStore: @unchecked Sendable {
         lock.withLock {
             guard let stmt = prepare(sql) else { return }
             defer { sqlite3_finalize(stmt) }
+            let batch = table != nil || items.count > 1
             do {
-                try exec("BEGIN IMMEDIATE")
+                if batch { try exec("BEGIN IMMEDIATE") }
                 if let table { try exec("DELETE FROM \(table)") }
                 for item in items {
                     sqlite3_reset(stmt)
@@ -407,9 +412,9 @@ public final class CacheStore: @unchecked Sendable {
                         throw WebexError.sqlite(String(cString: sqlite3_errmsg(db)))
                     }
                 }
-                try exec("COMMIT")
+                if batch { try exec("COMMIT") }
             } catch {
-                try? exec("ROLLBACK")
+                if batch { try? exec("ROLLBACK") }
             }
         }
     }

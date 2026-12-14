@@ -99,6 +99,8 @@ struct WebexCoreTests {
         updated.unreadCount = 1
         cache.saveSpaces([updated], replacingAll: false)
         #expect(cache.loadSpaces().map(\.unreadCount) == [1, 0])
+        cache.setUnreadCount(0, roomId: updated.id)
+        #expect(cache.loadSpaces().map(\.unreadCount) == [0, 0])
         cache.saveSpaces([])
         #expect(cache.loadSpaces().isEmpty)
     }
@@ -139,7 +141,7 @@ struct WebexCoreTests {
         await store.deleteMessage(reply)
         #expect(store.currentMessages.count == 1)
 
-        store.search("Root", inRoomOnly: true)
+        store.search("Root", in: roomId)
         #expect(store.searchResults.map(\.id) == [root.id])
 
         store.replyingTo = root
@@ -270,7 +272,7 @@ struct WebexCoreTests {
         store.pin(message)
         await store.selectSpace(other)
         #expect(store.currentMessages.allSatisfy { $0.roomId == other.id })
-        try await demo.deleteMessage(id: message.id, roomId: first.id)
+        await demo.deleteMessage(id: message.id, roomId: first.id)
         await store.selectSpace(first)
         #expect(store.currentMessages.first?.id == message.id)
         await store.loadMessages(for: first.id)

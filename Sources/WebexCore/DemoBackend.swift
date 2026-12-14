@@ -106,17 +106,17 @@ public actor DemoBackend: WebexBackend {
 
     var allMessages: [Message] { messages.values.flatMap { $0 } }
 
-    public func me() async throws -> Person { currentUser }
+    public func me() -> Person { currentUser }
     public func people(matching query: String) -> [Person] {
         teammates.filter { $0.displayName.localizedStandardContains(query) || $0.email.localizedStandardContains(query) }
     }
 
-    public func listTeams() async throws -> [Team] { teams }
-    public func listSpaces() async throws -> [Space] { spaces.sorted { $0.lastActivity > $1.lastActivity } }
+    public func listTeams() -> [Team] { teams }
+    public func listSpaces() -> [Space] { spaces.sorted { $0.lastActivity > $1.lastActivity } }
     public func publicSpaces() -> [Space] { spaces.filter(\.isPublic) + discoverable }
-    public func listMeetings() async throws -> [Meeting] { meetings.sorted { $0.start < $1.start } }
+    public func listMeetings() -> [Meeting] { meetings.sorted { $0.start < $1.start } }
 
-    public func createTeam(name: String) async throws -> Team {
+    public func createTeam(name: String) -> Team {
         let team = Team(id: "t-\(UUID().uuidString.prefix(8))", name: name)
         teams.append(team)
         return team
@@ -233,7 +233,7 @@ public actor DemoBackend: WebexBackend {
         return msg
     }
 
-    public func editMessage(id: String, roomId: String, text: String) async throws -> Message {
+    public func editMessage(id: String, roomId: String, text: String) throws -> Message {
         guard let idx = messages[roomId]?.firstIndex(where: { $0.id == id }),
               var message = messages[roomId]?[idx]
         else { throw WebexError.invalidInput("Message not found") }
@@ -243,7 +243,7 @@ public actor DemoBackend: WebexBackend {
         return message
     }
 
-    public func deleteMessage(id: String, roomId: String) async throws {
+    public func deleteMessage(id: String, roomId: String) {
         messages[roomId]?.removeAll { $0.id == id }
     }
 
@@ -271,7 +271,7 @@ public actor DemoBackend: WebexBackend {
         return meeting
     }
 
-    public func deleteMeeting(id: String) async throws {
+    public func deleteMeeting(id: String) {
         meetings.removeAll { $0.id == id }
     }
 
@@ -327,10 +327,7 @@ public actor DemoBackend: WebexBackend {
             title: caller.displayName,
             spaceId: "dm-elena",
             kind: video ? .video : .audio,
-            participants: [
-                CallParticipant(id: currentUser.id, name: currentUser.displayName, isSelf: true, isVideoOn: video),
-                CallParticipant(id: caller.id, name: caller.displayName, isVideoOn: video, isSpeaking: true),
-            ],
+            participants: participants([caller], video: video),
             isVideoOn: video
         )
         eventsChannel.continuation.yield(.incomingCall(call))
