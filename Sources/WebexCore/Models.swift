@@ -255,7 +255,8 @@ public enum WebexEvent: Sendable {
     case messageReceived(Message)
     case messageUpdated(Message)
     case messageDeleted(id: String, roomId: String)
-    case spaceUpdated(Space)
+    case activity(room: String, deleted: String?)
+    case refresh
     case meetingUpdated(Meeting)
     case incomingCall(CallSession)
     case connected

@@ -1,122 +1,138 @@
 import Foundation
 
 struct MercuryClient: Sendable {
-    private static let wdmURL = URL(string: "https://wdm-a.wbx2.com/wdm/api/v1/devices")!
+    let token: String
+    let session: URLSession
 
-    private let token: String
-    private let session: URLSession
-
-    init(token: String, session: URLSession = .shared) {
-        self.token = token
-        self.session = session
-    }
-
-    func run(onEvent: @escaping @Sendable (WebexEvent) -> Void) async throws {
-        let wsURL = try await registerDevice()
-        var backoff: UInt64 = 2
-
+    func run(onEvent: @Sendable (WebexEvent) -> Void) async throws {
+        let url = try await registerDevice()
+        var failures = 0
         while !Task.isCancelled {
-            let ws = session.webSocketTask(with: wsURL)
-            ws.resume()
+            let socket = session.webSocketTask(with: url)
+            socket.resume()
             do {
-                try await authenticate(ws)
-                backoff = 2
-                onEvent(.connected)
-                try await receiveLoop(ws, onEvent: onEvent)
+                try await listen(socket, onEvent: onEvent)
             } catch {
-                ws.cancel(with: .goingAway, reason: nil)
-                if Task.isCancelled { return }
-                onEvent(.disconnected("Reconnecting in \(backoff)s"))
-                try? await Task.sleep(for: .seconds(backoff))
-                backoff = min(backoff * 2, 30)
+                try Task.checkCancellation()
+                failures += 1
+                guard failures < 3 else { throw error }
+                onEvent(.disconnected("Reconnecting…"))
+                try await Task.sleep(for: .seconds(2 * failures))
+                onEvent(.refresh)
             }
         }
     }
 
     private func registerDevice() async throws -> URL {
-        var req = URLRequest(url: Self.wdmURL)
-        req.httpMethod = "POST"
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let payload = [
-            "deviceName": "webex-lite",
-            "deviceType": "DESKTOP",
-            "model": "macOS",
-            "localizedModel": "macOS",
-            "systemName": "macOS",
-            "systemVersion": "14.0",
-        ]
-        req.httpBody = try JSONSerialization.data(withJSONObject: payload)
-
-        let (data, response) = try await session.data(for: req)
-        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(code),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let rawURL = json["webSocketUrl"] as? String,
-              let url = URL(string: rawURL)
-        else {
-            throw WebexError.httpStatus(code, "WDM device registration failed")
-        }
+        struct Device: Decodable { let webSocketUrl: URL }
+        var request = URLRequest(url: URL(string: "https://wdm-a.wbx2.com/wdm/api/v1/devices")!)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode([
+            "deviceName": "webex-lite", "deviceType": "DESKTOP", "model": "macOS",
+            "localizedModel": "macOS", "systemName": "macOS",
+            "systemVersion": ProcessInfo.processInfo.operatingSystemVersionString,
+        ])
+        let (data, _) = try await session.data(for: request)
+        let url = try JSONDecoder().decode(Device.self, from: data).webSocketUrl
+        guard url.scheme == "wss", let host = url.host,
+              host.hasSuffix(".wbx2.com") || host.hasSuffix(".webex.com")
+        else { throw URLError(.badServerResponse) }
         return url
     }
 
-    private func authenticate(_ ws: URLSessionWebSocketTask) async throws {
-        let auth: [String: Any] = [
-            "id": UUID().uuidString,
-            "type": "authorization",
-            "data": ["token": "Bearer \(token)"],
-        ]
-        let data = try JSONSerialization.data(withJSONObject: auth)
-        try await ws.send(.string(String(decoding: data, as: UTF8.self)))
-    }
-
-    private func receiveLoop(
-        _ ws: URLSessionWebSocketTask,
-        onEvent: @escaping @Sendable (WebexEvent) -> Void
-    ) async throws {
+    private func listen(_ socket: URLSessionWebSocketTask, onEvent: @Sendable (WebexEvent) -> Void) async throws {
+        var heartbeat: Task<Void, Never>?
+        defer {
+            heartbeat?.cancel()
+            socket.cancel(with: .goingAway, reason: nil)
+        }
+        try await socket.sendJSON([
+            "id": UUID().uuidString, "type": "authorization", "data": ["token": "Bearer \(token)"],
+        ])
+        var connected = false
+        heartbeat = socket.pingAfterDelay()
         while !Task.isCancelled {
-            let msg = try await ws.receive()
-            let data: Data = switch msg {
-            case .data(let d): d
-            case .string(let s): Data(s.utf8)
+            let data: Data = switch try await socket.receive() {
+            case .data(let data): data
+            case .string(let text): Data(text.utf8)
             @unknown default: Data()
             }
-            guard let frame = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
-
-            if let id = frame["id"] as? String, frame["type"] as? String == "ping" {
-                let pong = try JSONSerialization.data(withJSONObject: ["id": id, "type": "pong"])
-                try? await ws.send(.string(String(decoding: pong, as: UTF8.self)))
-                continue
+            guard let frame = try? JSONDecoder().decode(Frame.self, from: data) else { continue }
+            if let id = frame.id {
+                if frame.type == "ping" {
+                    try await socket.sendJSON(["type": "pong", "id": id])
+                } else {
+                    try await socket.sendJSON(["type": "ack", "messageId": id])
+                }
             }
-
-            guard let body = frame["data"] as? [String: Any],
-                  let eventType = body["eventType"] as? String,
-                  eventType.hasPrefix("conversation.activity"),
-                  let activity = body["activity"] as? [String: Any],
-                  let verb = activity["verb"] as? String,
-                  let target = activity["target"] as? [String: Any],
-                  let roomId = target["id"] as? String
-            else { continue }
-
-            let id = activity["id"] as? String ?? UUID().uuidString
-            if verb == "delete" {
-                onEvent(.messageDeleted(id: id, roomId: roomId))
-                continue
+            if frame.type == "pong" {
+                heartbeat?.cancel()
+                heartbeat = socket.pingAfterDelay()
             }
-            guard let object = activity["object"] as? [String: Any],
-                  let text = object["displayName"] as? String ?? object["content"] as? String
-            else { continue }
-            let actor = activity["actor"] as? [String: Any]
-            let message = Message(
-                id: id,
-                roomId: roomId,
-                parentId: (activity["parent"] as? [String: Any])?["id"] as? String,
-                personId: actor?["id"] as? String ?? "unknown",
-                personName: actor?["displayName"] as? String ?? "Webex User",
-                personEmail: actor?["emailAddress"] as? String ?? "",
-                text: text
-            )
-            onEvent(.messageReceived(message))
+            if !connected {
+                connected = true
+                onEvent(.connected)
+            }
+            if let event = frame.event { onEvent(event) }
         }
+    }
+
+    struct Frame: Decodable {
+        let id: String?
+        let type: String?
+        let data: Payload?
+
+        struct Payload: Decodable {
+            let eventType: String?
+            let activity: Activity?
+        }
+
+        struct Activity: Decodable {
+            struct Reference: Decodable { let id: String? }
+            let verb: String
+            let target: Reference?
+            let object: Reference?
+        }
+
+        // Mercury activity content can be encrypted. Fetch displayable messages from REST.
+        var event: WebexEvent? {
+            guard data?.eventType?.hasPrefix("conversation.activity") == true,
+                  let activity = data?.activity, let room = activity.target?.id else { return nil }
+            switch activity.verb {
+            case "delete": return .activity(room: room, deleted: activity.object?.id)
+            case "post", "share", "update", "edit": return .activity(room: room, deleted: nil)
+            case "add", "leave", "remove", "assign", "unassign", "updateTitle": return .refresh
+            default: return nil
+            }
+        }
+    }
+}
+
+private extension URLSessionWebSocketTask {
+    func sendJSON(_ object: [String: Any]) async throws {
+        let data = try JSONSerialization.data(withJSONObject: object)
+        try await send(.string(String(decoding: data, as: UTF8.self)))
+    }
+
+    func pingAfterDelay() -> Task<Void, Never> {
+        Task {
+            do {
+                try await Task.sleep(for: .seconds(15))
+                try await sendJSON(["type": "ping", "id": UUID().uuidString])
+                try await Task.sleep(for: .seconds(14))
+            } catch { if Task.isCancelled { return } }
+            cancel(with: .goingAway, reason: nil)
+        }
+    }
+}
+
+extension String {
+    var webexResourceId: String {
+        let padded = self + String(repeating: "=", count: (4 - utf8.count % 4) % 4)
+        guard let data = Data(base64Encoded: padded), let decoded = String(data: data, encoding: .utf8),
+              decoded.hasPrefix("ciscospark://"), let id = decoded.split(separator: "/").last else { return self }
+        return String(id)
     }
 }

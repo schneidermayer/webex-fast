@@ -7,7 +7,7 @@ public actor DemoBackend: WebexBackend {
     private var spaces: [Space]
     private var messages: [String: [Message]]
     private var meetings: [Meeting]
-    private var continuations: [UUID: AsyncStream<WebexEvent>.Continuation] = [:]
+    private let eventsChannel = AsyncStream<WebexEvent>.makeStream()
 
     public init() {
         let hannes = Person(id: "u-hannes", displayName: "Hannes Schneidermayer", email: "hannes@inndevs.com")
@@ -166,8 +166,7 @@ public actor DemoBackend: WebexBackend {
             personEmail: currentUser.email,
             text: text
         )
-        messages[roomId, default: []].append(msg)
-        touchSpace(roomId)
+        append(msg)
         return msg
     }
 
@@ -197,7 +196,6 @@ public actor DemoBackend: WebexBackend {
             state: start.timeIntervalSinceNow <= 300 ? .inProgress : .scheduled
         )
         meetings.append(meeting)
-        emit(.meetingUpdated(meeting))
         return meeting
     }
 
@@ -247,25 +245,12 @@ public actor DemoBackend: WebexBackend {
     }
 
     nonisolated public func events() -> AsyncStream<WebexEvent> {
-        let id = UUID()
-        return AsyncStream { continuation in
-            Task { await self.addContinuation(id, continuation) }
-            continuation.onTermination = { [weak self] _ in
-                Task { await self?.removeContinuation(id) }
-            }
-        }
+        eventsChannel.stream
     }
-
-    private func addContinuation(_ id: UUID, _ continuation: AsyncStream<WebexEvent>.Continuation) {
-        continuations[id] = continuation
-        continuation.yield(.connected)
-    }
-
-    // MARK: - Demo Triggers
 
     public func injectIncomingMessage(roomId: String? = nil, text: String? = nil) {
         let targetId = roomId ?? spaces.first?.id ?? "dm-elena"
-        guard let sender = teammates.randomElement() else { return }
+        guard let sender = members(roomId: targetId).first(where: { $0.id != currentUser.id }) ?? teammates.first else { return }
         let msg = Message(
             id: "m-in-\(UUID().uuidString.prefix(8))",
             roomId: targetId,
@@ -274,9 +259,8 @@ public actor DemoBackend: WebexBackend {
             personEmail: sender.email,
             text: text ?? "I pushed the latest benchmark numbers."
         )
-        messages[targetId, default: []].append(msg)
-        touchSpace(targetId)
-        emit(.messageReceived(msg))
+        append(msg)
+        eventsChannel.continuation.yield(.messageReceived(msg))
     }
 
     public func simulateIncomingCall(video: Bool = true) {
@@ -291,21 +275,14 @@ public actor DemoBackend: WebexBackend {
             ],
             isVideoOn: video
         )
-        emit(.incomingCall(call))
+        eventsChannel.continuation.yield(.incomingCall(call))
     }
 
-    private func touchSpace(_ roomId: String) {
-        if let idx = spaces.firstIndex(where: { $0.id == roomId }) {
-            spaces[idx].lastActivity = .now
+    private func append(_ message: Message) {
+        messages[message.roomId, default: []].append(message)
+        if let index = spaces.firstIndex(where: { $0.id == message.roomId }) {
+            spaces[index].lastActivity = message.created
         }
-    }
-
-    private func emit(_ event: WebexEvent) {
-        for c in continuations.values { c.yield(event) }
-    }
-
-    private func removeContinuation(_ id: UUID) {
-        continuations.removeValue(forKey: id)
     }
 
     public static func makeBenchmarkFixture(spaceCount: Int = 24, messagesPerSpace: Int = 100) -> ([Space], [Message]) {

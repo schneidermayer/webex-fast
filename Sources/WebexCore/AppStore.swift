@@ -131,37 +131,58 @@ public final class AppStore {
 
     public func syncAll(user: Person? = nil) async {
         let session = cache
-        let backend = self.backend
-        do {
-            async let teamsReq = backend.listTeams()
-            async let spacesReq = backend.listSpaces()
-            async let meetingsReq = backend.listMeetings()
+        async let groups = perform { try await $0.listTeams() }
+        async let schedule = perform { try await $0.listMeetings() }
+        async let rooms = perform { try await $0.listSpaces() }
 
-            let profile = if let user { user } else { try await backend.me() }
-            guard cache === session else { return }
-            me = profile
-            let rooms = try await (teamsReq, spacesReq)
-            guard cache === session else { return }
-            (teams, spaces) = rooms
-            let schedule = try await meetingsReq
-            guard cache === session else { return }
-            meetings = schedule
-            handle(.connected)
-
-            cache.saveTeams(teams)
-            cache.saveSpaces(spaces)
-            cache.saveMeetings(meetings)
-
-            if selectedSpace == nil {
-                selectedSpaceId = spaces.first?.id
-            }
-            if let sid = selectedSpaceId {
-                await loadMessages(for: sid)
-            }
-        } catch {
-            guard cache === session else { return }
-            errorBanner = error.localizedDescription
+        if let user { me = user }
+        else if let profile = await perform({ try await $0.me() }) { me = profile }
+        if let rooms = await rooms, session === cache {
+            apply(rooms)
+            connectionStatus = mode == .demo ? "Demo" : "Connected"
+            if let id = selectedSpaceId { await loadMessages(for: id) }
         }
+        if let groups = await groups, session === cache, groups != teams {
+            teams = groups
+            cache.saveTeams(teams)
+        }
+        if let schedule = await schedule, session === cache, schedule != meetings {
+            meetings = schedule
+            cache.saveMeetings(meetings)
+        }
+    }
+
+    private func apply(_ rooms: [Space]) {
+        let previous = Dictionary(spaces.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var seen = Set<String>()
+        let refreshed = rooms.compactMap { room -> Space? in
+            guard seen.insert(room.id).inserted else { return nil }
+            guard let old = previous[room.id] else { return room }
+            var space = room
+            if room.members.isEmpty { space.members = old.members }
+            space.unreadCount = old.unreadCount
+            if room.lastActivity > old.lastActivity {
+                loaded.remove(room.id)
+                if !isReading(room.id) { space.unreadCount += 1 }
+            }
+            return space
+        }
+        if spaces != refreshed {
+            spaces = refreshed
+            cache.saveSpaces(spaces)
+        }
+        if selectedSpace == nil { selectedSpaceId = spaces.first?.id }
+        if let id = selectedSpaceId, isReading(id) { markRead(id) }
+    }
+
+    private func isReading(_ id: String) -> Bool {
+        id == selectedSpaceId && section != .meetings && (activeCall == nil || isCallMinimized)
+    }
+
+    public func markRead(_ id: String, unread: Bool = false) {
+        guard let index = spaces.firstIndex(where: { $0.id == id }), (spaces[index].unreadCount > 0) != unread else { return }
+        spaces[index].unreadCount = unread ? 1 : 0
+        cache.saveSpaces([spaces[index]], replacingAll: false)
     }
 
     public func selectSpace(_ space: Space) async {
@@ -174,10 +195,7 @@ public final class AppStore {
         case .group: section = .groups
         case .channel: section = .channels
         }
-        if let idx = spaces.firstIndex(where: { $0.id == space.id }), spaces[idx].unreadCount > 0 {
-            spaces[idx].unreadCount = 0
-            cache.saveSpaces([spaces[idx]], replacingAll: false)
-        }
+        markRead(space.id)
         if !loaded.contains(space.id) { await loadMessages(for: space.id) }
     }
 
@@ -262,7 +280,7 @@ public final class AppStore {
         guard message.personId == me.id, !newText.trimmed.isEmpty, let updated = await perform({
             try await $0.editMessage(id: message.id, roomId: message.roomId, text: newText)
         }) else { return false }
-        handle(.messageUpdated(updated))
+        await handle(.messageUpdated(updated))
         return true
     }
 
@@ -270,7 +288,7 @@ public final class AppStore {
         guard message.personId == me.id, await perform({
             try await $0.deleteMessage(id: message.id, roomId: message.roomId)
         }) != nil else { return }
-        handle(.messageDeleted(id: message.id, roomId: message.roomId))
+        await handle(.messageDeleted(id: message.id, roomId: message.roomId))
     }
 
     private func perform<T>(_ action: (any WebexBackend) async throws -> T) async -> T? {
@@ -344,7 +362,7 @@ public final class AppStore {
         guard !trimmed.isEmpty else { return }
         do {
             let meeting = try await backend.createMeeting(title: trimmed, start: start, durationMinutes: durationMinutes)
-            handle(.meetingUpdated(meeting))
+            await handle(.meetingUpdated(meeting))
             if joinImmediately {
                 await joinMeeting(meeting, video: true)
             }
@@ -470,12 +488,12 @@ public final class AppStore {
         eventTask = Task { [weak self] in
             for await event in stream {
                 guard let self, !Task.isCancelled else { return }
-                self.handle(event)
+                await self.handle(event)
             }
         }
     }
 
-    private func handle(_ event: WebexEvent) {
+    func handle(_ event: WebexEvent) async {
         switch event {
         case .messageReceived(let msg):
             appendMessage(msg)
@@ -489,8 +507,29 @@ public final class AppStore {
             if editingMessage?.id == id { beginEditing(nil) }
             messagesBySpace[roomId]?.removeAll { $0.id == id }
             cache.deleteMessage(id: id)
-        case .spaceUpdated(let space):
-            upsertSpace(space)
+        case .activity(let room, let deleted):
+            guard let space = spaces.first(where: { $0.id == room || $0.id.webexResourceId == room }) else {
+                await handle(.refresh)
+                return
+            }
+            let id = space.id
+            if let deleted, let message = messagesBySpace[id]?.first(where: {
+                $0.id == deleted || $0.id.webexResourceId == deleted
+            }) {
+                await handle(.messageDeleted(id: message.id, roomId: id))
+                return
+            }
+            let session = cache
+            await loadMessages(for: id)
+            guard session === cache, let latest = messagesBySpace[id]?.last,
+                  var current = spaces.first(where: { $0.id == id }), latest.created > current.lastActivity else { return }
+            if !isReading(id) && latest.personId != me.id { current.unreadCount += 1 }
+            current.lastActivity = latest.created
+            upsertSpace(current)
+        case .refresh:
+            guard let rooms = await perform({ try await $0.listSpaces() }) else { return }
+            apply(rooms)
+            if let id = selectedSpaceId, !loaded.contains(id) { await loadMessages(for: id) }
         case .meetingUpdated(let meeting):
             if let idx = meetings.firstIndex(where: { $0.id == meeting.id }) {
                 guard meetings[idx] != meeting else { return }
@@ -503,7 +542,7 @@ public final class AppStore {
         case .incomingCall(let call):
             incomingCall = call
         case .connected:
-            connectionStatus = mode == .demo ? "Demo (Local)" : "Connected"
+            connectionStatus = mode == .demo ? "Demo" : "Connected"
         case .disconnected(let reason):
             connectionStatus = reason
         }
@@ -516,7 +555,7 @@ public final class AppStore {
         cache.saveMessages([message])
 
         guard var space = spaces.first(where: { $0.id == roomId }) else { return }
-        if roomId != selectedSpaceId && message.personId != me.id {
+        if !isReading(roomId) && message.personId != me.id {
             space.unreadCount += 1
         }
         space.lastActivity = message.created

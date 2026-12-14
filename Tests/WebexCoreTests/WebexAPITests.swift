@@ -44,6 +44,11 @@ private final class Fixture: URLProtocol {
                 status = 400
                 json = #"{"message":"Unexpected message"}"#
             }
+        case ("GET", "/v1/meetings") where request.value(forHTTPHeaderField: "Test-Scope") == "messages":
+            status = 403
+            json = #"{"message":"Meeting scope missing"}"#
+        case ("GET", "/v1/teams"):
+            json = #"{"items":[{"id":"t1","name":"Dev"}]}"#
         case ("GET", "/v1/meetings"):
             json = """
                 {"items":[{"id":"mt1","title":"Review","start":"2026-12-14T09:00:00Z","end":"2026-12-14T09:30:00Z",
@@ -81,6 +86,21 @@ struct WebexAPITests {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [Fixture.self]
         api = WebexAPI(token: "test-token", session: URLSession(configuration: config))
+    }
+
+    @MainActor
+    @Test func limitedPermissionsStillLoadChats() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [Fixture.self]
+        config.httpAdditionalHeaders = ["Test-Scope": "messages"]
+        let api = WebexAPI(token: "test-token", session: URLSession(configuration: config))
+        let store = AppStore(backend: api)
+        await store.syncAll()
+        #expect(store.meetings.isEmpty)
+        #expect(store.errorBanner?.contains("Meeting scope missing") == true)
+        #expect(store.teams.first?.name == "Dev")
+        #expect(store.selectedSpaceId == "r1")
+        #expect(store.currentMessages.first?.text == "Ship it")
     }
 
     @Test func authenticatedRequestsAndPagination() async throws {

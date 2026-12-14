@@ -201,6 +201,46 @@ struct WebexCoreTests {
     }
 
     @MainActor
+    @Test func eventsRefreshRESTMessagesAndKeepUnreadCounts() async throws {
+        let demo = DemoBackend()
+        let store = AppStore(backend: demo)
+        await store.bootstrap(forceDemo: true)
+        let other = try #require(store.spaces.first { $0.id != store.selectedSpaceId })
+        await demo.injectIncomingMessage(roomId: other.id, text: "Hello")
+        let deadline = ContinuousClock.now + .seconds(1)
+        while store.spaces.first?.id != other.id && .now < deadline { await Task.yield() }
+        await store.handle(.refresh)
+        #expect(store.spaces.first?.unreadCount == other.unreadCount + 1)
+        await store.selectSpace(other)
+        let message = try #require(store.currentMessages.last)
+        #expect(message.text == "Hello")
+        _ = try await demo.editMessage(id: message.id, roomId: other.id, text: "Updated")
+        await store.handle(.activity(room: other.id, deleted: nil))
+        #expect(store.currentMessages.last?.text == "Updated")
+        await store.handle(.activity(room: other.id, deleted: message.id))
+        #expect(!store.currentMessages.contains { $0.id == message.id })
+        store.search("Updated")
+        #expect(store.searchResults.isEmpty)
+    }
+
+    @Test func mercuryUsesOnlyActivityReferences() throws {
+        let data = Data("""
+            {"id":"event","data":{"eventType":"conversation.activity","activity":{
+              "id":"activity","verb":"delete","target":{"id":"r1"},"object":{"id":"m1","content":"ciphertext"}
+            }}}
+            """.utf8)
+        let frame = try JSONDecoder().decode(MercuryClient.Frame.self, from: data)
+        guard case .activity(let room, let deleted) = frame.event else {
+            Issue.record("Missing activity")
+            return
+        }
+        #expect(room == "r1")
+        #expect(deleted == "m1")
+        let encoded = Data("ciscospark://us/ROOM/r1".utf8).base64EncodedString().replacingOccurrences(of: "=", with: "")
+        #expect(encoded.webexResourceId == room)
+    }
+
+    @MainActor
     @Test func olderMessagesAndOrphanedReplies() async throws {
         let demo = DemoBackend()
         let store = AppStore(backend: demo)

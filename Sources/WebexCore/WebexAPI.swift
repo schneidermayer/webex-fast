@@ -130,12 +130,10 @@ public final class WebexAPI: WebexBackend {
                         continuation.yield(event)
                     }
                 } catch {
-                    continuation.yield(.disconnected("Mercury unavailable — polling"))
+                    continuation.yield(.disconnected("Connected via polling"))
                     while !Task.isCancelled {
                         do { try await Task.sleep(for: .seconds(15)) } catch { break }
-                        if let spaces = try? await self.listSpaces() {
-                            for space in spaces { continuation.yield(.spaceUpdated(space)) }
-                        }
+                        continuation.yield(.refresh)
                     }
                 }
                 continuation.finish()
