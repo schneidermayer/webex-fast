@@ -2,22 +2,18 @@ import SwiftUI
 import WebexCore
 
 struct ChatView: View {
-    @Bindable var store: AppStore
+    let store: AppStore
     let space: Space
     @State private var showSearch = false
 
-    private var orderedMessages: [(message: Message, isReply: Bool)] {
-        let all = store.currentMessages
-        let roots = all.filter { $0.parentId == nil }
-        let repliesByParent = Dictionary(grouping: all.filter { $0.parentId != nil }, by: { $0.parentId! })
-        var result: [(Message, Bool)] = []
-        for root in roots {
-            result.append((root, false))
-            for reply in (repliesByParent[root.id] ?? []).sorted(by: { $0.created < $1.created }) {
-                result.append((reply, true))
-            }
+    private var orderedMessages: [Message] {
+        let threads = Dictionary(grouping: store.currentMessages, by: \.parentId)
+        var ordered: [Message] = []
+        for root in threads[nil] ?? [] {
+            ordered.append(root)
+            if let replies = threads[root.id] { ordered.append(contentsOf: replies) }
         }
-        return result
+        return ordered
     }
 
     var body: some View {
@@ -38,7 +34,7 @@ struct ChatView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Image(systemName: space.kind == .channel ? "number" : (space.kind == .group ? "person.2.fill" : "person.circle.fill"))
+            Image(systemName: space.kind.icon)
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 1) {
                 Text(space.title).font(.headline)
@@ -87,7 +83,7 @@ struct ChatView: View {
     private var searchBar: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                TextField("Search cached messages (FTS5)…", text: Binding(
+                TextField("Search cached messages…", text: Binding(
                     get: { store.searchQuery },
                     set: { store.search($0, inRoomOnly: true) }
                 ))
@@ -122,29 +118,31 @@ struct ChatView: View {
     // MARK: - Timeline
 
     private var timeline: some View {
-        ScrollViewReader { proxy in
+        let messages = orderedMessages
+        return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
-                    ForEach(orderedMessages, id: \.message.id) { item in
+                    ForEach(messages) { message in
                         MessageRow(
-                            message: item.message,
-                            isOwn: item.message.personId == store.me.id,
-                            isReply: item.isReply,
-                            onReply: { store.replyingTo = item.message; store.editingMessage = nil },
-                            onEdit: {
-                                store.editingMessage = item.message
-                                store.replyingTo = nil
-                                store.updateDraft(item.message.text, for: space.id)
+                            message: message,
+                            isOwn: message.personId == store.me.id,
+                            onReply: {
+                                store.replyingTo = message
+                                store.editingMessage = nil
                             },
-                            onDelete: { Task { await store.deleteMessage(item.message) } }
+                            onEdit: {
+                                store.editingMessage = message
+                                store.replyingTo = nil
+                                store.updateDraft(message.text, for: space.id)
+                            },
+                            onDelete: { Task { await store.deleteMessage(message) } }
                         )
-                        .id(item.message.id)
                     }
                 }
                 .padding(14)
             }
-            .onChange(of: store.currentMessages.count) { _, _ in
-                if let last = orderedMessages.last?.message.id {
+            .onChange(of: messages.count) { _, _ in
+                if let last = messages.last?.id {
                     proxy.scrollTo(last, anchor: .bottom)
                 }
             }
@@ -208,7 +206,6 @@ struct ChatView: View {
 private struct MessageRow: View {
     let message: Message
     let isOwn: Bool
-    let isReply: Bool
     let onReply: () -> Void
     let onEdit: () -> Void
     let onDelete: () -> Void
@@ -216,7 +213,7 @@ private struct MessageRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            if isReply {
+            if message.parentId != nil {
                 Rectangle()
                     .fill(Color.accentColor.opacity(0.4))
                     .frame(width: 2)

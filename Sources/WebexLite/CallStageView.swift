@@ -61,22 +61,12 @@ struct CallStageView: View {
             ZStack {
                 Color.black.opacity(0.92)
                 if call.webLink != nil {
-                    CallWebView(
-                        webLink: call.webLink,
-                        isMuted: call.isMuted,
-                        isVideoOn: call.isVideoOn,
-                        isScreenSharing: call.isScreenSharing
-                    )
+                    CallWebView(call: call)
                 } else {
                     VStack(spacing: 12) {
-                        CallWebView(
-                            webLink: nil,
-                            isMuted: call.isMuted,
-                            isVideoOn: call.isVideoOn,
-                            isScreenSharing: call.isScreenSharing
-                        )
-                        .frame(maxHeight: call.isVideoOn || call.isScreenSharing ? 340 : 64)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        CallWebView(call: call)
+                            .frame(maxHeight: call.isVideoOn || call.isScreenSharing ? 340 : 64)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
 
                         participantGrid
                     }
@@ -99,7 +89,7 @@ struct CallStageView: View {
                         Circle()
                             .fill(p.isSelf ? Color.accentColor.opacity(0.35) : Color.white.opacity(0.14))
                             .frame(width: 56, height: 56)
-                        Text(p.name.split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined().uppercased())
+                        Text(p.initials)
                             .font(.title3.bold())
                             .foregroundStyle(.white)
                     }
@@ -189,10 +179,7 @@ struct CallStageView: View {
 // MARK: - Lazy WebKit WebRTC Engine
 
 private struct CallWebView: NSViewRepresentable {
-    let webLink: URL?
-    let isMuted: Bool
-    let isVideoOn: Bool
-    let isScreenSharing: Bool
+    let call: CallSession
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -203,17 +190,17 @@ private struct CallWebView: NSViewRepresentable {
         webView.uiDelegate = context.coordinator
         webView.setValue(false, forKey: "drawsBackground")
 
-        if let webLink {
+        if let webLink = call.webLink {
             webView.load(URLRequest(url: webLink))
         } else {
-            webView.loadHTMLString(Self.loopbackHTML(video: isVideoOn), baseURL: nil)
+            webView.loadHTMLString(Self.loopbackHTML(video: call.isVideoOn), baseURL: nil)
         }
         return webView
     }
 
     func updateNSView(_ webView: WKWebView, context: Context) {
-        guard webLink == nil else { return }
-        let js = "window.syncState?.(\(isMuted), \(isVideoOn), \(isScreenSharing));"
+        guard call.webLink == nil else { return }
+        let js = "window.syncState?.(\(call.isMuted), \(call.isVideoOn), \(call.isScreenSharing));"
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
@@ -245,7 +232,7 @@ private struct CallWebView: NSViewRepresentable {
         <video id="remote" autoplay playsinline muted></video>
         <div id="badge">WebRTC ready</div>
         </div><script>
-        let pc1, pc2, stream, screenStream, muted = false, videoOn = \(video ? "true" : "false"), sharing = false;
+        let pc1, pc2, stream, screenStream, muted = false, videoOn = \(video), sharing = false;
         const videoEl = document.getElementById('remote');
         const badge = document.getElementById('badge');
 

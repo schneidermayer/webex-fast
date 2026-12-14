@@ -1,8 +1,7 @@
 #!/bin/sh
 set -eu
 
-REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$REPO_DIR"
+cd "$(dirname "$0")/.."
 
 RAW_TAG=$(git describe --tags --abbrev=0 2>/dev/null || true)
 if [ -n "$RAW_TAG" ]; then
@@ -15,6 +14,13 @@ fi
 VERSION="${TAG}-${COUNT}"
 
 swift build -c release --product webex-lite
+
+pkill -x webex-lite 2>/dev/null || true
+i=0
+while pgrep -x webex-lite >/dev/null 2>&1 && [ "$i" -lt 20 ]; do
+  sleep 0.1
+  i=$((i + 1))
+done
 
 APP_DIR="$HOME/Applications/webex-lite.app"
 mkdir -p "$APP_DIR/Contents/MacOS"
@@ -40,14 +46,6 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-codesign --force --sign - "$APP_DIR" >/dev/null 2>&1 || true
-
-pkill -x webex-lite 2>/dev/null || true
-i=0
-while pgrep -x webex-lite >/dev/null 2>&1 && [ "$i" -lt 20 ]; do
-  sleep 0.1
-  i=$((i + 1))
-done
-
+codesign --force --sign - "$APP_DIR"
 open -g "$APP_DIR"
 echo "Installed and launched $APP_DIR (version $VERSION)"

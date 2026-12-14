@@ -1,8 +1,18 @@
 import SwiftUI
 import WebexCore
 
+extension SpaceKind {
+    var icon: String {
+        switch self {
+        case .direct: "person.circle.fill"
+        case .group: "person.2.fill"
+        case .channel: "number"
+        }
+    }
+}
+
 struct MainView: View {
-    @Bindable var store: AppStore
+    let store: AppStore
     @Binding var showQuickSwitcher: Bool
     @Binding var showNewSpace: Bool
     @Binding var showAccount: Bool
@@ -118,22 +128,21 @@ struct MainView: View {
                 }
             )) {
                 if store.section == .channels {
+                    let channelsByTeam = Dictionary(grouping: filteredSpaces, by: \.teamId)
                     ForEach(store.teams) { team in
-                        let channels = filteredSpaces(for: .channels).filter { $0.teamId == team.id }
-                        if !channels.isEmpty {
+                        if let channels = channelsByTeam[team.id] {
                             Section(team.name) {
                                 ForEach(channels) { spaceRow($0) }
                             }
                         }
                     }
-                    let ungrouped = filteredSpaces(for: .channels).filter { $0.teamId == nil }
-                    if !ungrouped.isEmpty {
+                    if let ungrouped = channelsByTeam[nil] {
                         Section("Other Channels") {
                             ForEach(ungrouped) { spaceRow($0) }
                         }
                     }
                 } else {
-                    ForEach(filteredSpaces(for: store.section)) { spaceRow($0) }
+                    ForEach(filteredSpaces) { spaceRow($0) }
                 }
             }
             .listStyle(.sidebar)
@@ -143,7 +152,7 @@ struct MainView: View {
 
     private func spaceRow(_ space: Space) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: space.kind == .direct ? "person.circle.fill" : (space.kind == .group ? "person.2.fill" : "number"))
+            Image(systemName: space.kind.icon)
                 .foregroundStyle(.secondary)
                 .frame(width: 16)
             Text(space.title)
@@ -183,15 +192,14 @@ struct MainView: View {
                 incomingCallBanner(incoming)
             }
 
-            if let call = store.activeCall {
-                if store.isCallMinimized {
+            if let call = store.activeCall, !store.isCallMinimized {
+                CallStageView(store: store, call: call)
+                    .id(call.id)
+            } else {
+                if let call = store.activeCall {
                     CallMiniBar(store: store, call: call)
                     Divider()
-                    mainContent
-                } else {
-                    CallStageView(store: store, call: call)
                 }
-            } else {
                 mainContent
             }
         }
@@ -244,8 +252,8 @@ struct MainView: View {
         store.spaces(for: sec).reduce(0) { $0 + $1.unreadCount }
     }
 
-    private func filteredSpaces(for sec: NavSection) -> [Space] {
-        let list = store.spaces(for: sec)
+    private var filteredSpaces: [Space] {
+        let list = store.spaces(for: store.section)
         let q = sidebarFilter.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return list }
         return list.filter { $0.title.localizedCaseInsensitiveContains(q) }
@@ -265,6 +273,11 @@ private struct QuickSwitcherOverlay: View {
         return q.isEmpty ? store.spaces : store.spaces.filter { $0.title.localizedCaseInsensitiveContains(q) }
     }
 
+    private func select(_ space: Space) {
+        Task { await store.selectSpace(space) }
+        isPresented = false
+    }
+
     var body: some View {
         ZStack {
             Color.black.opacity(0.35)
@@ -279,10 +292,7 @@ private struct QuickSwitcherOverlay: View {
                         .font(.title3)
                         .focused($focused)
                         .onSubmit {
-                            if let first = matchingSpaces.first {
-                                Task { await store.selectSpace(first) }
-                                isPresented = false
-                            }
+                            if let first = matchingSpaces.first { select(first) }
                         }
                     Button("Esc") { isPresented = false }
                         .buttonStyle(.borderless)
@@ -295,10 +305,7 @@ private struct QuickSwitcherOverlay: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(matchingSpaces.prefix(12)) { sp in
-                            Button {
-                                Task { await store.selectSpace(sp) }
-                                isPresented = false
-                            } label: {
+                            Button { select(sp) } label: {
                                 HStack {
                                     Text(sp.title)
                                     Spacer()

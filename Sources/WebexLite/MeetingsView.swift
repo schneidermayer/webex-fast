@@ -3,7 +3,7 @@ import SwiftUI
 import WebexCore
 
 struct MeetingsView: View {
-    @Bindable var store: AppStore
+    let store: AppStore
     @State private var showNewMeeting = false
 
     var body: some View {
@@ -76,7 +76,7 @@ struct MeetingsView: View {
 
             Spacer()
 
-            if let link = meeting.webLink ?? meeting.sipAddress.map({ URL(string: "sip:\($0)")! }) {
+            if let link = meeting.webLink ?? meeting.sipAddress.flatMap({ URL(string: "sip:\($0)") }) {
                 Button {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(link.absoluteString, forType: .string)

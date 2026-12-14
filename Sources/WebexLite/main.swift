@@ -14,12 +14,12 @@ private func physicalFootprintMB() -> Double {
     return Double(info.phys_footprint) / (1024 * 1024)
 }
 
-private func runBenchmark() {
+private func runBenchmark() throws {
     let clock = ContinuousClock()
-    let (spaces, messages) = DemoBackend.makeBenchmarkFixture(spaceCount: 24, messagesPerSpace: 100)
+    let (spaces, messages) = DemoBackend.makeBenchmarkFixture()
 
     let coldStart = clock.now
-    let cache = try! CacheStore(path: ":memory:")
+    let cache = try CacheStore()
     cache.saveSpaces(spaces)
     cache.saveMessages(messages)
     let loadedSpaces = cache.loadSpaces()
@@ -44,7 +44,7 @@ private func runBenchmark() {
     let memMB = physicalFootprintMB()
 
     print("""
-    webex-lite benchmark (24 spaces, \(messages.count) messages)
+    webex-lite benchmark (\(spaces.count) spaces, \(messages.count) messages)
       Cold cache seed + load : \(String(format: "%.2f", coldMs)) ms
       Warm switch median     : \(String(format: "%.3f", medianMs)) ms (100 runs)
       Warm switch p95        : \(String(format: "%.3f", p95Ms)) ms (100 runs)
@@ -61,7 +61,7 @@ private extension Duration {
 }
 
 if CommandLine.arguments.contains("--benchmark") {
-    runBenchmark()
+    try runBenchmark()
     exit(0)
 }
 
