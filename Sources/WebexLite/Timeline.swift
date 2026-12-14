@@ -1,0 +1,193 @@
+import SwiftUI
+import WebexCore
+
+struct Timeline: View {
+    let store: AppStore
+    let space: Space
+    @State private var collapsed = Set<String>()
+    @State private var deleting: Message?
+
+    var body: some View {
+        let threads = MessageThread.group(store.currentMessages)
+        ScrollViewReader { reader in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if store.canLoadEarlier {
+                        Button("Load earlier messages") {
+                            let anchor = threads.first?.id
+                            Task {
+                                await store.loadMessages(for: space.id, earlier: true)
+                                if let anchor { reader.scrollTo(anchor, anchor: .top) }
+                            }
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(store.loading.contains(space.id))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                    }
+                    ForEach(Array(threads.enumerated()), id: \.element.id) { index, thread in
+                        if index == 0 || !Calendar.current.isDate(threads[index - 1].root.created, inSameDayAs: thread.root.created) {
+                            day(thread.root.created)
+                        }
+                        row(thread.root)
+                        if !thread.replies.isEmpty { replies(thread) }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 14)
+            }
+            .overlay {
+                if threads.isEmpty && !store.loading.contains(space.id) {
+                    ContentUnavailableView("Start the conversation", systemImage: "bubble.left.and.bubble.right")
+                }
+            }
+            .onChange(of: store.currentMessages.last?.id, initial: true) { _, last in
+                guard store.revealMessageId == nil, let last else { return }
+                reader.scrollTo(last, anchor: .bottom)
+            }
+            .task(id: store.revealMessageId) {
+                guard let id = store.revealMessageId else { return }
+                if let parent = store.currentMessages.first(where: { $0.id == id })?.parentId { collapsed.remove(parent) }
+                await Task.yield()
+                reader.scrollTo(id, anchor: .center)
+                try? await Task.sleep(for: .seconds(2))
+                if !Task.isCancelled { store.revealMessageId = nil }
+            }
+        }
+        .alert("Delete message?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+               presenting: deleting) { message in
+            Button("Delete", role: .destructive) { Task { await store.deleteMessage(message) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text($0.text.prefix(140)) }
+    }
+
+    private func day(_ date: Date) -> some View {
+        HStack {
+            Rectangle().fill(.primary.opacity(0.12)).frame(height: 1)
+            Text(Calendar.current.isDateInToday(date) ? "Today" : date.formatted(date: .abbreviated, time: .omitted))
+                .font(.caption.weight(.medium)).fixedSize().foregroundStyle(.secondary)
+            Rectangle().fill(.primary.opacity(0.12)).frame(height: 1)
+        }
+        .padding(.vertical, 10)
+        .padding(.horizontal, 8)
+    }
+
+    private func row(_ message: Message) -> some View {
+        MessageRow(store: store, message: message, deleting: $deleting)
+            .id(message.id)
+    }
+
+    private func replies(_ thread: MessageThread) -> some View {
+        let hidden = collapsed.contains(thread.id)
+        return VStack(alignment: .leading, spacing: 4) {
+            if !hidden {
+                VStack(spacing: 0) {
+                    ForEach(thread.replies) { row($0) }
+                }
+                .padding(.leading, 10)
+                .overlay(alignment: .leading) { Capsule().fill(.secondary.opacity(0.7)).frame(width: 2) }
+            }
+            HStack {
+                let count = thread.replies.count
+                let label = count == 1 ? "1 reply" : "\(count) replies"
+                Button(hidden ? label : "Collapse", systemImage: hidden ? "chevron.down" : "chevron.up") {
+                    collapsed.formSymmetricDifference([thread.id])
+                }
+                .accessibilityLabel(hidden ? label : "Collapse thread")
+                Button("Reply to thread", systemImage: "arrowshape.turn.up.left") {
+                    store.beginEditing(nil)
+                    store.replyingTo = thread.root
+                }
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
+        }
+        .padding(.leading, 46)
+        .padding(.bottom, 10)
+    }
+}
+
+private struct MessageRow: View {
+    let store: AppStore
+    let message: Message
+    @Binding var deleting: Message?
+    @State private var hovered = false
+
+    private var own: Bool { message.personId == store.me.id }
+    private var pinned: Bool { store.pinned.contains(message.id) }
+    private var sender: String {
+        if own { return store.me.displayName }
+        return store.selectedSpace?.members.first { $0.id == message.personId }?.displayName ?? message.personName
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Avatar(name: sender, status: own ? store.me.status : .unknown, size: 31)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 7) {
+                    Text(own ? "You" : sender).lineLimit(1)
+                    Text(message.created, style: .time).font(.caption)
+                    if message.updated != nil { Text("Edited").font(.caption) }
+                    if pinned { Image(systemName: "pin.fill").font(.caption).foregroundStyle(.orange) }
+                }
+                .foregroundStyle(.secondary)
+                if !message.text.isEmpty {
+                    Text(formatted)
+                        .font(.system(size: 14))
+                        .lineSpacing(3)
+                        .textSelection(.enabled)
+                        .environment(\.openURL, OpenURLAction { url in
+                            ["https", "http", "mailto"].contains(url.scheme) ? .systemAction : .discarded
+                        })
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                ForEach(message.files, id: \.self) { AttachmentButton(store: store, url: $0) }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 9)
+        .contentShape(Rectangle())
+        .background(store.revealMessageId == message.id ? Color.accentColor.opacity(0.23) : .primary.opacity(hovered ? 0.06 : 0),
+                    in: RoundedRectangle(cornerRadius: 9))
+        .overlay(alignment: .topTrailing) {
+            if hovered {
+                HStack(spacing: 0) {
+                    IconButton("Reply in thread", "arrowshape.turn.up.left", size: 26, action: reply)
+                    IconButton(pinned ? "Unpin" : "Pin", pinned ? "pin.slash" : "pin", size: 26) { store.pin(message) }
+                    Menu { actions } label: { Image(systemName: "ellipsis").frame(width: 26, height: 26) }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                }
+                .padding(2)
+                .background(.regularMaterial, in: Capsule())
+                .shadow(color: .black.opacity(0.14), radius: 3)
+                .padding(.trailing, 6)
+            }
+        }
+        .onHover { hovered = $0 }
+        .contextMenu { actions }
+    }
+
+    private var formatted: AttributedString {
+        let text = message.text.replacing(/<@personId:[^|>]+\|([^>]+)>/) { "@\($0.1)" }
+        return (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(text)
+    }
+
+    @ViewBuilder private var actions: some View {
+        Button("Reply in thread", systemImage: "arrowshape.turn.up.left", action: reply)
+        Button("Copy", systemImage: "doc.on.doc") { copyToClipboard(message.text) }
+        Button(pinned ? "Unpin for me" : "Pin for me", systemImage: "pin") { store.pin(message) }
+        if own {
+            Divider()
+            if message.files.isEmpty { Button("Edit", systemImage: "pencil") { store.beginEditing(message) } }
+            Button("Delete…", systemImage: "trash", role: .destructive) { deleting = message }
+        }
+    }
+
+    private func reply() {
+        store.beginEditing(nil)
+        store.replyingTo = message
+    }
+}

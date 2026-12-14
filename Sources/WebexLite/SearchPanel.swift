@@ -50,7 +50,10 @@ struct SearchPanel: View {
                             index = 0
                             store.search(value, inRoomOnly: panels.searchRoom != nil)
                         }
-                        .onSubmit { if hits.indices.contains(index) { select(hits[index]) } }
+                        .onSubmit {
+                            let current = results
+                            if current.indices.contains(index) { select(current[index]) }
+                        }
                         .onKeyPress(.downArrow) { index = min(index + 1, max(hits.count - 1, 0)); return .handled }
                         .onKeyPress(.upArrow) { index = max(index - 1, 0); return .handled }
                     Button("Esc") { close() }.buttonStyle(.borderless).keyboardShortcut(.cancelAction)

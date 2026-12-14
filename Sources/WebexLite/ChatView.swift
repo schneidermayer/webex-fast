@@ -2,253 +2,126 @@ import SwiftUI
 import WebexCore
 
 struct ChatView: View {
+    private enum Activity: String, CaseIterable {
+        case messages = "Messages"
+        case people = "People"
+        case content = "Content"
+        case meetings = "Meetings"
+    }
+
     let store: AppStore
     let space: Space
-    @State private var showSearch = false
+    @Environment(Panels.self) private var panels
+    @State private var activity = Activity.messages
+    @State private var showPins = false
+
+    private var favorite: Bool { store.favorites.contains(space.id) }
+    private var muted: Bool { store.muted.contains(space.id) }
+    private var subtitle: String {
+        if space.kind == .direct {
+            guard let peer = space.members.first(where: { $0.id != store.me.id }) else { return "Direct message" }
+            return peer.status == .unknown ? peer.email : peer.status.label
+        }
+        let team = store.teams.first { $0.id == space.teamId }?.name
+        let people = space.members.isEmpty ? "Space" : "\(space.members.count) members"
+        return [team, people].compactMap { $0 }.joined(separator: " · ")
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider()
-            if showSearch {
-                searchBar
+            tabs
+            switch activity {
+            case .messages:
+                Timeline(store: store, space: space)
                 Divider()
+                Composer(store: store, space: space)
+            case .people:
+                PeopleView(store: store, space: space)
+            case .content:
+                ContentView(store: store)
+            case .meetings:
+                MeetingsView(store: store)
             }
-            timeline
-            Divider()
-            composer
         }
+        .onChange(of: store.revealMessageId) { _, id in if id != nil { activity = .messages } }
     }
-
-    // MARK: - Header
 
     private var header: some View {
-        HStack(spacing: 10) {
-            Avatar(name: space.title)
-                .foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(space.title).font(.headline)
-                Text(subtitle).font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
-
-            Button {
-                showSearch.toggle()
-                if !showSearch { store.search("") }
-            } label: {
-                Image(systemName: "magnifyingglass")
-            }
-            .buttonStyle(.borderless)
-            .help("Search messages")
-
-            Button { Task { await store.startCall(in: space, video: false) } } label: {
-                Label("Call", systemImage: "phone.fill")
-            }
-            .buttonStyle(.bordered)
-
-            Button { Task { await store.startCall(in: space, video: true) } } label: {
-                Label("Video", systemImage: "video.fill")
-            }
-            .buttonStyle(.borderedProminent)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-    }
-
-    private var subtitle: String {
-        switch space.kind {
-        case .direct: "Direct chat"
-        case .group: "Group · \(max(space.members.count, 2)) members"
-        case .channel:
-            if let tid = space.teamId, let team = store.teams.first(where: { $0.id == tid }) {
-                "\(team.name) · Channel"
-            } else {
-                "Channel"
-            }
-        }
-    }
-
-    // MARK: - Search
-
-    private var searchBar: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                TextField("Search cached messages…", text: Binding(
-                    get: { store.searchQuery },
-                    set: { store.search($0, inRoomOnly: true) }
-                ))
-                .textFieldStyle(.roundedBorder)
-                Button("Close") {
-                    showSearch = false
-                    store.search("")
+        HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Text(space.title).font(.system(size: 18, weight: .semibold)).lineLimit(1)
+                    if space.isLocked { Image(systemName: "lock.fill").foregroundStyle(.secondary) }
+                    Button { store.favorite(space.id) } label: {
+                        Image(systemName: favorite ? "star.fill" : "star")
+                            .foregroundStyle(favorite ? Color.orange : .secondary).frame(width: 24, height: 24)
+                    }
+                    .buttonStyle(.plain)
+                    .help(favorite ? "Remove from Favorites" : "Add to Favorites")
                 }
-                .buttonStyle(.borderless)
+                Text(subtitle).foregroundStyle(.secondary).font(.callout).lineLimit(1)
             }
-            if !store.searchResults.isEmpty {
+            Spacer(minLength: 0)
+            IconButton("Schedule a meeting", "calendar.badge.plus") { panels.sheet = .schedule }
+            CallButtons(store: store, space: space)
+        }
+        .padding(.horizontal, 17)
+        .padding(.top, 13)
+    }
+
+    private var tabs: some View {
+        HStack(spacing: 1) {
+            ForEach(Activity.allCases, id: \.self) { tab in
+                let title = tab == .people && space.kind == .direct ? "Profile" : tab.rawValue
+                Button(title) { activity = tab }.buttonStyle(PillStyle(selected: tab == activity))
+            }
+            Spacer(minLength: 0)
+            IconButton("Pinned messages", "pin") { showPins = true }
+                .popover(isPresented: $showPins) { pins }
+            IconButton("Search in space (⌘F)", "magnifyingglass") { panels.search(in: space.id) }
+            Menu {
+                Button(muted ? "Unmute" : "Mute", systemImage: muted ? "bell" : "bell.slash") { store.mute(space.id) }
+                Button("Mark as Unread") { store.markRead(space.id, unread: true) }
+                Button("Copy space name") { copyToClipboard(space.title) }
+                Button("Refresh messages") { Task { await store.loadMessages(for: space.id) } }
+            } label: {
+                Image(systemName: "gearshape").font(.system(size: 15)).frame(width: 25)
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Space settings")
+        }
+        .padding(.horizontal, 15)
+        .padding(.top, 9)
+        .padding(.bottom, 4)
+    }
+
+    private var pins: some View {
+        let messages = store.pins(in: space.id)
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("Pinned for me").font(.headline)
+            if messages.isEmpty {
+                Text("No pinned messages").foregroundStyle(.secondary)
+            } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(store.searchResults.prefix(8)) { hit in
-                            HStack(spacing: 6) {
-                                Text(hit.personName).font(.caption.bold())
-                                Text(hit.text).font(.caption).lineLimit(1)
-                                Spacer()
-                                Text(hit.created, style: .time).font(.caption2).foregroundStyle(.secondary)
-                            }
+                    ForEach(messages) { message in
+                        HStack {
+                            Button {
+                                showPins = false
+                                Task { await store.reveal(message) }
+                            } label: {
+                                VStack(alignment: .leading) {
+                                    Text(message.personName).font(.callout).foregroundStyle(.secondary)
+                                    Text(message.text.isEmpty ? "File" : message.text).lineLimit(2)
+                                }
+                            }.buttonStyle(.plain)
+                            Spacer()
+                            IconButton("Unpin", "pin.slash") { store.pin(message); showPins = false }
                         }
                     }
                 }
-                .frame(maxHeight: 110)
+                .frame(maxHeight: 300)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(.background.secondary)
-    }
-
-    // MARK: - Timeline
-
-    private var timeline: some View {
-        let messages = MessageThread.group(store.currentMessages).flatMap { [$0.root] + $0.replies }
-        return ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 8) {
-                    if store.canLoadEarlier {
-                        Button("Load earlier messages") { Task { await store.loadMessages(for: space.id, earlier: true) } }
-                            .disabled(store.loading.contains(space.id))
-                    }
-                    ForEach(messages) { message in
-                        MessageRow(
-                            message: message,
-                            isOwn: message.personId == store.me.id,
-                            onReply: {
-                                store.beginEditing(nil)
-                                store.replyingTo = message
-                            },
-                            onEdit: { store.beginEditing(message) },
-                            onDelete: { Task { await store.deleteMessage(message) } }
-                        )
-                    }
-                }
-                .padding(14)
-            }
-            .onChange(of: messages.count) { _, _ in
-                if let last = messages.last?.id {
-                    proxy.scrollTo(last, anchor: .bottom)
-                }
-            }
-        }
-    }
-
-    // MARK: - Composer
-
-    private var composer: some View {
-        @Bindable var store = store
-        let input = store.editingMessage == nil ? Binding(
-            get: { store.drafts[space.id] ?? "" },
-            set: { store.updateDraft($0, for: space.id) }
-        ) : $store.editText
-        return VStack(alignment: .leading, spacing: 6) {
-            if let reply = store.replyingTo {
-                HStack(spacing: 6) {
-                    Image(systemName: "arrowshape.turn.up.left.fill").font(.caption)
-                    Text("Replying to \(reply.personName): \(reply.text)").font(.caption).lineLimit(1)
-                    Spacer()
-                    Button("Cancel") { store.replyingTo = nil }.font(.caption).buttonStyle(.borderless)
-                }
-                .foregroundStyle(.secondary)
-            } else if let editing = store.editingMessage {
-                HStack(spacing: 6) {
-                    Image(systemName: "pencil").font(.caption)
-                    Text("Editing message").font(.caption)
-                    Spacer()
-                    Button("Cancel") {
-                        store.beginEditing(nil)
-                    }
-                    .font(.caption)
-                    .buttonStyle(.borderless)
-                    .help(editing.text)
-                }
-                .foregroundStyle(.orange)
-            }
-
-            HStack(spacing: 8) {
-                TextField(
-                    "Message \(space.title) as \(store.me.displayName)…",
-                    text: input,
-                    axis: .vertical
-                )
-                .lineLimit(1...5)
-                .textFieldStyle(.roundedBorder)
-                .onSubmit { Task { await store.submitComposer() } }
-
-                Button {
-                    Task { await store.submitComposer() }
-                } label: {
-                    Image(systemName: store.editingMessage == nil ? "paperplane.fill" : "checkmark")
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(input.wrappedValue.trimmed.isEmpty || store.sending.contains(space.id))
-            }
-        }
-        .padding(12)
-    }
-}
-
-private struct MessageRow: View {
-    let message: Message
-    let isOwn: Bool
-    let onReply: () -> Void
-    let onEdit: () -> Void
-    let onDelete: () -> Void
-    @State private var hovered = false
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            if message.parentId != nil {
-                Rectangle()
-                    .fill(Color.accentColor.opacity(0.4))
-                    .frame(width: 2)
-                    .padding(.leading, 18)
-            }
-
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(message.personName)
-                        .font(.subheadline.bold())
-                        .foregroundStyle(isOwn ? Color.accentColor : .primary)
-                    Text(message.created, style: .time)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    if message.updated != nil {
-                        Text("(edited)")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Text(message.text)
-                    .textSelection(.enabled)
-            }
-
-            Spacer()
-
-            if hovered {
-                HStack(spacing: 4) {
-                    Button(action: onReply) { Image(systemName: "arrowshape.turn.up.left") }
-                        .help("Reply in thread")
-                    if isOwn {
-                        Button(action: onEdit) { Image(systemName: "pencil") }
-                            .help("Edit")
-                        Button(role: .destructive, action: onDelete) { Image(systemName: "trash") }
-                            .help("Delete")
-                    }
-                }
-                .buttonStyle(.borderless)
-                .font(.caption)
-            }
-        }
-        .padding(.vertical, 4)
-        .padding(.horizontal, 6)
-        .background(hovered ? Color.primary.opacity(0.04) : .clear, in: RoundedRectangle(cornerRadius: 6))
-        .onHover { hovered = $0 }
+        .padding(16).frame(width: 320)
     }
 }
