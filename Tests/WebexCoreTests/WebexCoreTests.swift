@@ -330,7 +330,7 @@ struct WebexCoreTests {
             }}}
             """.utf8)
         let frame = try JSONDecoder().decode(MercuryClient.Frame.self, from: data)
-        guard case .activity(let room, let deleted) = frame.event else {
+        guard case .activity(let room, _, let deleted) = frame.event else {
             Issue.record("Missing activity")
             return
         }
@@ -338,6 +338,13 @@ struct WebexCoreTests {
         #expect(deleted == "m1")
         let encoded = Data("ciscospark://us/ROOM/r1".utf8).base64EncodedString().replacingOccurrences(of: "=", with: "")
         #expect(encoded.webexResourceId == room)
+        #expect(encoded.webexMessageId("m1").webexResourceId == "m1")
+        let post = Data(#"{"data":{"eventType":"conversation.activity","activity":{"id":"m2","verb":"post","target":{"id":"r1"}}}}"#.utf8)
+        let created = try JSONDecoder().decode(MercuryClient.Frame.self, from: post)
+        guard case .activity("r1", "m2", nil) = created.event else {
+            Issue.record("Missing message reference")
+            return
+        }
     }
 
     @MainActor
@@ -386,6 +393,10 @@ struct WebexCoreTests {
         reopened.browse(around: nil)
         #expect(reopened.history == nil)
         #expect(reopened.currentMessages.last?.text == "Note 245")
+        reopened.pin(hit)
+        await reopened.handle(.activity(room: hit.roomId, deleted: hit.id))
+        #expect(reopened.pins(in: hit.roomId).isEmpty)
+        #expect(!reopened.pinned.contains(hit.id))
     }
 
     @MainActor

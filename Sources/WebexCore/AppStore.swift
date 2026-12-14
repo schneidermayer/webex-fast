@@ -436,7 +436,12 @@ public final class AppStore {
         guard message.personId == me.id, !newText.trimmed.isEmpty, let updated = await perform({
             try await $0.editMessage(id: message.id, roomId: message.roomId, text: newText)
         }) else { return false }
-        await handle(.messageUpdated(updated))
+        if let index = messagesBySpace[message.roomId]?.firstIndex(where: { $0.id == message.id }) {
+            messagesBySpace[message.roomId]?[index] = updated
+        }
+        if let index = history?.messages.firstIndex(where: { $0.id == message.id }) { history?.messages[index] = updated }
+        if let index = searchResults.firstIndex(where: { $0.id == message.id }) { searchResults[index] = updated }
+        cache.saveMessages([updated])
         return true
     }
 
@@ -444,7 +449,18 @@ public final class AppStore {
         guard message.personId == me.id, await perform({
             try await $0.deleteMessage(id: message.id, roomId: message.roomId)
         }) != nil else { return }
-        await handle(.messageDeleted(id: message.id, roomId: message.roomId))
+        removeMessage(message.id, from: message.roomId)
+    }
+
+    private func removeMessage(_ id: String, from roomId: String) {
+        if history?.anchor == id { history = nil }
+        history?.messages.removeAll { $0.id == id }
+        searchResults.removeAll { $0.id == id }
+        if replyingTo?.id == id { replyingTo = nil }
+        if editingMessage?.id == id { beginEditing(nil) }
+        messagesBySpace[roomId]?.removeAll { $0.id == id }
+        if pinned.remove(id) != nil { cache.mark("pin", id: id, enabled: false) }
+        cache.deleteMessage(id: id)
     }
 
     private func perform<T>(_ action: (any WebexBackend) async throws -> T) async -> T? {
@@ -527,7 +543,9 @@ public final class AppStore {
         if joinImmediately { startingCall = true }
         defer { if joinImmediately && session === cache { startingCall = false } }
         guard let meeting = await perform({ try await $0.createMeeting(plan) }) else { return false }
-        await handle(.meetingUpdated(meeting))
+        meetings.append(meeting)
+        meetings.sort { $0.start < $1.start }
+        cache.saveMeetings(meetings)
         if joinImmediately, let call = await perform({ try await $0.joinMeeting(meeting, video: true) }) {
             activeCall = call
             isCallMinimized = false
@@ -696,30 +714,22 @@ public final class AppStore {
         switch event {
         case .messageReceived(let msg):
             appendMessage(msg)
-        case .messageUpdated(let msg):
-            if let index = history?.messages.firstIndex(where: { $0.id == msg.id }) { history?.messages[index] = msg }
-            if let idx = messagesBySpace[msg.roomId]?.firstIndex(where: { $0.id == msg.id }) {
-                messagesBySpace[msg.roomId]?[idx] = msg
-            }
-            cache.saveMessages([msg])
-        case .messageDeleted(let id, let roomId):
-            if history?.anchor == id { history = nil }
-            history?.messages.removeAll { $0.id == id }
-            if replyingTo?.id == id { replyingTo = nil }
-            if editingMessage?.id == id { beginEditing(nil) }
-            messagesBySpace[roomId]?.removeAll { $0.id == id }
-            if pinned.remove(id) != nil { cache.mark("pin", id: id, enabled: false) }
-            cache.deleteMessage(id: id)
-        case .activity(let room, let deleted):
+        case .activity(let room, let message, let deleted):
             guard let space = spaces.first(where: { $0.id == room || $0.id.webexResourceId == room }) else {
                 await handle(.refresh)
                 return
             }
             let id = space.id
-            if let deleted, let message = messagesBySpace[id]?.first(where: {
-                $0.id == deleted || $0.id.webexResourceId == deleted
-            }) {
-                await handle(.messageDeleted(id: message.id, roomId: id))
+            if let deleted {
+                removeMessage(id.webexMessageId(deleted), from: id)
+                return
+            }
+            if let message {
+                let key = id.webexMessageId(message)
+                guard messagesBySpace[id]?.contains(where: { $0.id == key }) != true else { return }
+                if let post = await perform({ try await $0.message(id: key, roomId: id) }) {
+                    appendMessage(post)
+                }
                 return
             }
             let session = cache
@@ -741,15 +751,6 @@ public final class AppStore {
             guard let rooms = await perform({ try await $0.listSpaces() }) else { return }
             apply(rooms)
             if let id = selectedSpaceId, !loaded.contains(id) { await loadMessages(for: id) }
-        case .meetingUpdated(let meeting):
-            if let idx = meetings.firstIndex(where: { $0.id == meeting.id }) {
-                guard meetings[idx] != meeting else { return }
-                meetings[idx] = meeting
-            } else {
-                meetings.append(meeting)
-            }
-            meetings.sort { $0.start < $1.start }
-            cache.saveMeetings(meetings)
         case .incomingCall(let call):
             if canStartCall { incomingCall = call }
         case .connection(let status):

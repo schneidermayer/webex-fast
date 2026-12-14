@@ -53,6 +53,12 @@ public final class WebexAPI: WebexBackend {
         return member.person
     }
 
+    public func message(id: String, roomId: String) async throws -> Message {
+        let dto: MessageDTO = try await request("GET", path: "messages/\(id)")
+        guard dto.roomId == roomId else { throw WebexError.invalidInput("Message belongs to a different space.") }
+        return dto.model
+    }
+
     public func listMessages(roomId: String, before: String? = nil, max: Int = 50) async throws -> [Message] {
         var query = ["roomId": roomId, "max": String(max)]
         query["beforeMessage"] = before

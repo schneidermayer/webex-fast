@@ -39,6 +39,8 @@ private final class Fixture: URLProtocol {
             json = "{\"items\":[\(member)]}"
         case ("POST", "/v1/memberships"):
             json = member
+        case ("GET", "/v1/messages/new"):
+            json = #"{"id":"new","roomId":"r2","personId":"p2","text":"Incoming","created":"2026-12-14T18:15:00Z"}"#
         case ("GET", "/v1/messages"):
             let room = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "roomId" }
             json = """
@@ -166,6 +168,26 @@ struct WebexAPITests {
         #expect(store.teams.first?.name == "Dev")
         #expect(store.selectedSpaceId == "r1")
         #expect(store.currentMessages.first?.text == "Ship it")
+    }
+
+    @MainActor
+    @Test func singleMessageDeliveryAndDeletionOutsideTheCurrentSpace() async throws {
+        let store = AppStore(backend: api)
+        await store.syncAll()
+        let original = try #require(store.spaces.first { $0.id == "r2" })
+        let activity = WebexEvent.activity(room: original.id, message: "new")
+        await store.handle(activity)
+        await store.handle(activity)
+        store.search("Incoming")
+        let incoming = try #require(store.searchResults.first)
+        #expect(incoming.id == "new")
+        #expect(store.spaces.first { $0.id == original.id }?.unreadCount == 1)
+        store.pin(incoming)
+        await store.handle(.activity(room: original.id, deleted: "new"))
+        #expect(store.pins(in: original.id).isEmpty)
+        #expect(store.searchResults.isEmpty)
+        store.search("Incoming")
+        #expect(store.searchResults.isEmpty)
     }
 
     @Test func authenticatedRequestsAndPagination() async throws {

@@ -91,6 +91,7 @@ struct MercuryClient: Sendable {
 
         struct Activity: Decodable {
             struct Reference: Decodable { let id: String? }
+            let id: String?
             let verb: String
             let target: Reference?
             let object: Reference?
@@ -102,7 +103,8 @@ struct MercuryClient: Sendable {
                   let activity = data?.activity, let room = activity.target?.id else { return nil }
             switch activity.verb {
             case "delete": return .activity(room: room, deleted: activity.object?.id)
-            case "post", "share", "update", "edit": return .activity(room: room, deleted: nil)
+            case "post", "share": return .activity(room: room, message: activity.id)
+            case "update", "edit": return .activity(room: room)
             case "add", "leave", "remove", "assign", "unassign", "updateTitle": return .refresh
             default: return nil
             }
@@ -129,10 +131,18 @@ private extension URLSessionWebSocketTask {
 }
 
 extension String {
-    var webexResourceId: String {
+    private var webexURI: URL? {
         let padded = self + String(repeating: "=", count: (4 - utf8.count % 4) % 4)
         guard let data = Data(base64Encoded: padded), let decoded = String(data: data, encoding: .utf8),
-              decoded.hasPrefix("ciscospark://"), let id = decoded.split(separator: "/").last else { return self }
-        return String(id)
+              let uri = URL(string: decoded), uri.scheme == "ciscospark" else { return nil }
+        return uri
+    }
+
+    var webexResourceId: String { webexURI?.lastPathComponent ?? self }
+
+    func webexMessageId(_ id: String) -> String {
+        guard let cluster = webexURI?.host, id.webexURI == nil else { return id }
+        return Data("ciscospark://\(cluster)/MESSAGE/\(id)".utf8).base64EncodedString()
+            .trimmingCharacters(in: CharacterSet(charactersIn: "="))
     }
 }

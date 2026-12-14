@@ -320,11 +320,8 @@ public enum ConnectionStatus: String, Sendable {
 
 public enum WebexEvent: Sendable {
     case messageReceived(Message)
-    case messageUpdated(Message)
-    case messageDeleted(id: String, roomId: String)
-    case activity(room: String, deleted: String?)
+    case activity(room: String, message: String? = nil, deleted: String? = nil)
     case refresh
-    case meetingUpdated(Meeting)
     case incomingCall(CallSession)
     case connection(ConnectionStatus)
 }

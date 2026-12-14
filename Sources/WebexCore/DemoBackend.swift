@@ -149,6 +149,13 @@ public actor DemoBackend: WebexBackend {
         return space.id
     }
 
+    public func message(id: String, roomId: String) throws -> Message {
+        guard let message = messages[roomId]?.first(where: { $0.id == id }) else {
+            throw WebexError.invalidInput("Message not found.")
+        }
+        return message
+    }
+
     public func listMessages(roomId: String, before: String? = nil, max: Int = 50) -> [Message] {
         let history = messages[roomId] ?? []
         let end = history.firstIndex { $0.id == before } ?? history.endIndex
