@@ -1,0 +1,243 @@
+import Foundation
+
+public enum PresenceStatus: String, Sendable, Codable, CaseIterable {
+    case active, busy, away, offline
+}
+
+public struct Person: Identifiable, Equatable, Hashable, Sendable, Codable {
+    public let id: String
+    public var displayName: String
+    public var email: String
+    public var status: PresenceStatus
+
+    public init(id: String, displayName: String, email: String, status: PresenceStatus = .active) {
+        self.id = id
+        self.displayName = displayName
+        self.email = email
+        self.status = status
+    }
+
+    public var initials: String {
+        let parts = displayName.split(separator: " ")
+        return parts.prefix(2).compactMap(\.first).map(String.init).joined().uppercased()
+    }
+}
+
+public struct Team: Identifiable, Equatable, Hashable, Sendable, Codable {
+    public let id: String
+    public var name: String
+
+    public init(id: String, name: String) {
+        self.id = id
+        self.name = name
+    }
+}
+
+public enum SpaceKind: String, Sendable, Codable, CaseIterable {
+    case direct, group, channel
+}
+
+public struct Space: Identifiable, Equatable, Hashable, Sendable, Codable {
+    public let id: String
+    public var title: String
+    public var kind: SpaceKind
+    public var teamId: String?
+    public var lastActivity: Date
+    public var unreadCount: Int
+    public var isLocked: Bool
+    public var members: [Person]
+
+    public init(
+        id: String,
+        title: String,
+        kind: SpaceKind,
+        teamId: String? = nil,
+        lastActivity: Date = .now,
+        unreadCount: Int = 0,
+        isLocked: Bool = false,
+        members: [Person] = []
+    ) {
+        self.id = id
+        self.title = title
+        self.kind = kind
+        self.teamId = teamId
+        self.lastActivity = lastActivity
+        self.unreadCount = unreadCount
+        self.isLocked = isLocked
+        self.members = members
+    }
+}
+
+public struct Message: Identifiable, Equatable, Hashable, Sendable, Codable {
+    public let id: String
+    public let roomId: String
+    public let parentId: String?
+    public let personId: String
+    public var personName: String
+    public var personEmail: String
+    public var text: String
+    public let created: Date
+    public var updated: Date?
+
+    public init(
+        id: String,
+        roomId: String,
+        parentId: String? = nil,
+        personId: String,
+        personName: String,
+        personEmail: String,
+        text: String,
+        created: Date = .now,
+        updated: Date? = nil
+    ) {
+        self.id = id
+        self.roomId = roomId
+        self.parentId = parentId
+        self.personId = personId
+        self.personName = personName
+        self.personEmail = personEmail
+        self.text = text
+        self.created = created
+        self.updated = updated
+    }
+}
+
+public enum MeetingState: String, Sendable, Codable {
+    case scheduled, inProgress, ended
+}
+
+public struct Meeting: Identifiable, Equatable, Hashable, Sendable, Codable {
+    public let id: String
+    public var title: String
+    public var start: Date
+    public var end: Date
+    public var hostName: String
+    public var webLink: URL?
+    public var sipAddress: String?
+    public var meetingNumber: String?
+    public var state: MeetingState
+
+    public init(
+        id: String,
+        title: String,
+        start: Date,
+        end: Date,
+        hostName: String,
+        webLink: URL? = nil,
+        sipAddress: String? = nil,
+        meetingNumber: String? = nil,
+        state: MeetingState = .scheduled
+    ) {
+        self.id = id
+        self.title = title
+        self.start = start
+        self.end = end
+        self.hostName = hostName
+        self.webLink = webLink
+        self.sipAddress = sipAddress
+        self.meetingNumber = meetingNumber
+        self.state = state
+    }
+}
+
+public enum CallKind: String, Sendable, Codable {
+    case audio, video, meeting
+}
+
+public struct CallParticipant: Identifiable, Equatable, Hashable, Sendable, Codable {
+    public let id: String
+    public var name: String
+    public var isSelf: Bool
+    public var isMuted: Bool
+    public var isVideoOn: Bool
+    public var isSpeaking: Bool
+    public var isScreenSharing: Bool
+
+    public init(
+        id: String,
+        name: String,
+        isSelf: Bool = false,
+        isMuted: Bool = false,
+        isVideoOn: Bool = false,
+        isSpeaking: Bool = false,
+        isScreenSharing: Bool = false
+    ) {
+        self.id = id
+        self.name = name
+        self.isSelf = isSelf
+        self.isMuted = isMuted
+        self.isVideoOn = isVideoOn
+        self.isSpeaking = isSpeaking
+        self.isScreenSharing = isScreenSharing
+    }
+}
+
+public struct CallSession: Identifiable, Equatable, Sendable {
+    public let id: String
+    public var title: String
+    public var spaceId: String?
+    public var meetingId: String?
+    public var kind: CallKind
+    public var webLink: URL?
+    public let startedAt: Date
+    public var participants: [CallParticipant]
+    public var isMuted: Bool
+    public var isVideoOn: Bool
+    public var isScreenSharing: Bool
+    public var isHandRaised: Bool
+
+    public init(
+        id: String = UUID().uuidString,
+        title: String,
+        spaceId: String? = nil,
+        meetingId: String? = nil,
+        kind: CallKind,
+        webLink: URL? = nil,
+        startedAt: Date = .now,
+        participants: [CallParticipant] = [],
+        isMuted: Bool = false,
+        isVideoOn: Bool = false,
+        isScreenSharing: Bool = false,
+        isHandRaised: Bool = false
+    ) {
+        self.id = id
+        self.title = title
+        self.spaceId = spaceId
+        self.meetingId = meetingId
+        self.kind = kind
+        self.webLink = webLink
+        self.startedAt = startedAt
+        self.participants = participants
+        self.isMuted = isMuted
+        self.isVideoOn = isVideoOn
+        self.isScreenSharing = isScreenSharing
+        self.isHandRaised = isHandRaised
+    }
+}
+
+public enum WebexEvent: Sendable {
+    case messageReceived(Message)
+    case messageUpdated(Message)
+    case messageDeleted(id: String, roomId: String)
+    case spaceUpdated(Space)
+    case meetingUpdated(Meeting)
+    case incomingCall(CallSession)
+    case connected
+    case disconnected(String)
+}
+
+public enum WebexError: LocalizedError, Sendable {
+    case unauthorized
+    case httpStatus(Int, String)
+    case invalidInput(String)
+    case sqlite(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .unauthorized: "Webex token rejected (401). Check your access token."
+        case .httpStatus(let code, let body): "Webex API error \(code): \(body)"
+        case .invalidInput(let msg): msg
+        case .sqlite(let msg): "Cache error: \(msg)"
+        }
+    }
+}

@@ -1,0 +1,68 @@
+import Darwin
+import Foundation
+import WebexCore
+
+private func physicalFootprintMB() -> Double {
+    var info = task_vm_info_data_t()
+    var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+    let result = withUnsafeMutablePointer(to: &info) { ptr in
+        ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+            task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+        }
+    }
+    guard result == KERN_SUCCESS else { return 0 }
+    return Double(info.phys_footprint) / (1024 * 1024)
+}
+
+private func runBenchmark() {
+    let clock = ContinuousClock()
+    let (spaces, messages) = DemoBackend.makeBenchmarkFixture(spaceCount: 24, messagesPerSpace: 100)
+
+    let coldStart = clock.now
+    let cache = try! CacheStore(path: ":memory:")
+    cache.saveSpaces(spaces)
+    cache.saveMessages(messages)
+    let loadedSpaces = cache.loadSpaces()
+    _ = cache.loadMessages(roomId: loadedSpaces[0].id)
+    let coldMs = coldStart.duration(to: clock.now).milliseconds
+
+    var switchDurations: [Double] = []
+    switchDurations.reserveCapacity(100)
+    for i in 0..<100 {
+        let t0 = clock.now
+        _ = cache.loadMessages(roomId: loadedSpaces[i % loadedSpaces.count].id)
+        switchDurations.append(t0.duration(to: clock.now).milliseconds)
+    }
+    switchDurations.sort()
+    let medianMs = switchDurations[50]
+    let p95Ms = switchDurations[95]
+
+    let searchStart = clock.now
+    let hits = cache.searchMessages(query: "footprint latency", limit: 50)
+    let searchMs = searchStart.duration(to: clock.now).milliseconds
+
+    let memMB = physicalFootprintMB()
+
+    print("""
+    webex-lite benchmark (24 spaces, \(messages.count) messages)
+      Cold cache seed + load : \(String(format: "%.2f", coldMs)) ms
+      Warm switch median     : \(String(format: "%.3f", medianMs)) ms (100 runs)
+      Warm switch p95        : \(String(format: "%.3f", p95Ms)) ms (100 runs)
+      FTS5 search (\(hits.count) hits)   : \(String(format: "%.3f", searchMs)) ms
+      Physical footprint     : \(String(format: "%.1f", memMB)) MB
+    """)
+}
+
+private extension Duration {
+    var milliseconds: Double {
+        let c = components
+        return Double(c.seconds) * 1000.0 + Double(c.attoseconds) / 1e15
+    }
+}
+
+if CommandLine.arguments.contains("--benchmark") {
+    runBenchmark()
+    exit(0)
+}
+
+WebexLiteApp.main()
