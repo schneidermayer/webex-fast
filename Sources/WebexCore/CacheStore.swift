@@ -20,7 +20,11 @@ public final class CacheStore: @unchecked Sendable {
             db = nil
             throw WebexError.sqlite(msg)
         }
-        try exec(path == ":memory:" ? "" : "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")
+        if path != ":memory:" {
+            try exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")
+        }
+        // REPLACE must fire the delete trigger for the previous message.
+        try exec("PRAGMA recursive_triggers=ON;")
         try exec("""
             CREATE TABLE IF NOT EXISTS teams (
                 id TEXT PRIMARY KEY,
@@ -48,12 +52,14 @@ public final class CacheStore: @unchecked Sendable {
                 updated REAL
             );
             CREATE INDEX IF NOT EXISTS idx_messages_room_created ON messages(room_id, created);
-            CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
-                id UNINDEXED,
-                room_id UNINDEXED,
-                person_name,
-                text
-            );
+            CREATE VIRTUAL TABLE IF NOT EXISTS message_search USING fts5(person_name, text, content='messages');
+            CREATE TRIGGER IF NOT EXISTS index_message AFTER INSERT ON messages BEGIN
+                INSERT INTO message_search(rowid, person_name, text) VALUES (new.rowid, new.person_name, new.text);
+            END;
+            CREATE TRIGGER IF NOT EXISTS unindex_message AFTER DELETE ON messages BEGIN
+                INSERT INTO message_search(message_search, rowid, person_name, text)
+                VALUES ('delete', old.rowid, old.person_name, old.text);
+            END;
             CREATE TABLE IF NOT EXISTS meetings (
                 id TEXT PRIMARY KEY,
                 title TEXT NOT NULL,
@@ -70,328 +76,246 @@ public final class CacheStore: @unchecked Sendable {
                 text TEXT NOT NULL
             );
             """)
+        if let legacy = prepare("SELECT 1 FROM messages_fts LIMIT 0") {
+            sqlite3_finalize(legacy)
+            try exec("""
+                BEGIN IMMEDIATE;
+                INSERT INTO message_search(message_search) VALUES ('rebuild');
+                DROP TABLE messages_fts;
+                COMMIT;
+                """)
+        }
     }
 
     deinit {
-        lock.lock()
-        if let db { sqlite3_close(db) }
-        db = nil
-        lock.unlock()
+        sqlite3_close(db)
     }
 
     public static func defaultPath(accountId: String) -> String {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("webex-lite", isDirectory: true)
+        let base = URL.applicationSupportDirectory.appending(path: "webex-lite", directoryHint: .isDirectory)
         let safe = accountId.replacingOccurrences(of: "/", with: "_")
         return base.appendingPathComponent("\(safe).sqlite").path
     }
 
-    // MARK: - Teams
-
     public func saveTeams(_ teams: [Team]) {
-        lock.withLock {
-            inTransaction {
-                execLocked("DELETE FROM teams;")
-                guard let stmt = prepare("INSERT INTO teams (id, name) VALUES (?, ?);") else { return }
-                defer { sqlite3_finalize(stmt) }
-                for team in teams {
-                    sqlite3_reset(stmt)
-                    bind(stmt, 1, team.id)
-                    bind(stmt, 2, team.name)
-                    sqlite3_step(stmt)
-                }
-            }
+        save(teams, clearing: "teams", sql: "INSERT INTO teams (id, name) VALUES (?, ?)") { stmt, team in
+            bind(stmt, 1, team.id)
+            bind(stmt, 2, team.name)
         }
     }
 
     public func loadTeams() -> [Team] {
-        lock.withLock {
-            guard let stmt = prepare("SELECT id, name FROM teams ORDER BY name COLLATE NOCASE;") else { return [] }
-            defer { sqlite3_finalize(stmt) }
-            var out: [Team] = []
-            while sqlite3_step(stmt) == SQLITE_ROW {
-                out.append(Team(id: colText(stmt, 0), name: colText(stmt, 1)))
-            }
-            return out
+        rows("SELECT id, name FROM teams ORDER BY name COLLATE NOCASE") { stmt in
+            Team(id: colText(stmt, 0), name: colText(stmt, 1))
         }
     }
 
-    // MARK: - Spaces
-
-    public func saveSpaces(_ spaces: [Space]) {
-        lock.withLock {
-            inTransaction {
-                execLocked("DELETE FROM spaces;")
-                let sql = """
-                    INSERT INTO spaces (id, title, kind, team_id, last_activity, unread_count, is_locked, members_json)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?);
-                    """
-                guard let stmt = prepare(sql) else { return }
-                defer { sqlite3_finalize(stmt) }
-                for s in spaces {
-                    sqlite3_reset(stmt)
-                    bind(stmt, 1, s.id)
-                    bind(stmt, 2, s.title)
-                    bind(stmt, 3, s.kind.rawValue)
-                    bindOptional(stmt, 4, s.teamId)
-                    sqlite3_bind_double(stmt, 5, s.lastActivity.timeIntervalSince1970)
-                    sqlite3_bind_int(stmt, 6, Int32(s.unreadCount))
-                    sqlite3_bind_int(stmt, 7, s.isLocked ? 1 : 0)
-                    let membersJSON = (try? encoder.encode(s.members)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
-                    bind(stmt, 8, membersJSON)
-                    sqlite3_step(stmt)
-                }
-            }
+    public func saveSpaces(_ spaces: [Space], replacingAll: Bool = true) {
+        let sql = """
+            INSERT OR REPLACE INTO spaces (id, title, kind, team_id, last_activity, unread_count, is_locked, members_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """
+        save(spaces, clearing: replacingAll ? "spaces" : nil, sql: sql) { stmt, space in
+            bind(stmt, 1, space.id)
+            bind(stmt, 2, space.title)
+            bind(stmt, 3, space.kind.rawValue)
+            bind(stmt, 4, space.teamId)
+            sqlite3_bind_double(stmt, 5, space.lastActivity.timeIntervalSince1970)
+            sqlite3_bind_int(stmt, 6, Int32(space.unreadCount))
+            sqlite3_bind_int(stmt, 7, space.isLocked ? 1 : 0)
+            let members = try encoder.encode(space.members)
+            bind(stmt, 8, String(decoding: members, as: UTF8.self))
         }
     }
 
     public func loadSpaces() -> [Space] {
-        lock.withLock {
-            let sql = """
-                SELECT id, title, kind, team_id, last_activity, unread_count, is_locked, members_json
-                FROM spaces ORDER BY last_activity DESC;
-                """
-            guard let stmt = prepare(sql) else { return [] }
-            defer { sqlite3_finalize(stmt) }
-            var out: [Space] = []
-            while sqlite3_step(stmt) == SQLITE_ROW {
-                let membersData = Data(colText(stmt, 7).utf8)
-                let members = (try? decoder.decode([Person].self, from: membersData)) ?? []
-                out.append(Space(
-                    id: colText(stmt, 0),
-                    title: colText(stmt, 1),
-                    kind: SpaceKind(rawValue: colText(stmt, 2)) ?? .group,
-                    teamId: colOptionalText(stmt, 3),
-                    lastActivity: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 4)),
-                    unreadCount: Int(sqlite3_column_int(stmt, 5)),
-                    isLocked: sqlite3_column_int(stmt, 6) != 0,
-                    members: members
-                ))
-            }
-            return out
+        let sql = """
+            SELECT id, title, kind, team_id, last_activity, unread_count, is_locked, members_json
+            FROM spaces ORDER BY last_activity DESC
+            """
+        return rows(sql) { stmt in
+            let members = Data(colText(stmt, 7).utf8)
+            return Space(
+                id: colText(stmt, 0),
+                title: colText(stmt, 1),
+                kind: SpaceKind(rawValue: colText(stmt, 2)) ?? .group,
+                teamId: colOptionalText(stmt, 3),
+                lastActivity: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 4)),
+                unreadCount: Int(sqlite3_column_int(stmt, 5)),
+                isLocked: sqlite3_column_int(stmt, 6) != 0,
+                members: (try? decoder.decode([Person].self, from: members)) ?? []
+            )
         }
     }
 
-    // MARK: - Messages & FTS5
-
     public func saveMessages(_ messages: [Message]) {
         guard !messages.isEmpty else { return }
-        lock.withLock {
-            inTransaction {
-                let upsert = """
-                    INSERT OR REPLACE INTO messages
-                    (id, room_id, parent_id, person_id, person_name, person_email, text, created, updated)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
-                    """
-                let delFts = "DELETE FROM messages_fts WHERE id = ?;"
-                let insFts = "INSERT INTO messages_fts (id, room_id, person_name, text) VALUES (?, ?, ?, ?);"
-                guard let sUp = prepare(upsert), let sDel = prepare(delFts), let sIns = prepare(insFts) else { return }
-                defer {
-                    sqlite3_finalize(sUp)
-                    sqlite3_finalize(sDel)
-                    sqlite3_finalize(sIns)
-                }
-                for m in messages {
-                    sqlite3_reset(sUp)
-                    bind(sUp, 1, m.id)
-                    bind(sUp, 2, m.roomId)
-                    bindOptional(sUp, 3, m.parentId)
-                    bind(sUp, 4, m.personId)
-                    bind(sUp, 5, m.personName)
-                    bind(sUp, 6, m.personEmail)
-                    bind(sUp, 7, m.text)
-                    sqlite3_bind_double(sUp, 8, m.created.timeIntervalSince1970)
-                    if let u = m.updated {
-                        sqlite3_bind_double(sUp, 9, u.timeIntervalSince1970)
-                    } else {
-                        sqlite3_bind_null(sUp, 9)
-                    }
-                    sqlite3_step(sUp)
-
-                    sqlite3_reset(sDel)
-                    bind(sDel, 1, m.id)
-                    sqlite3_step(sDel)
-
-                    sqlite3_reset(sIns)
-                    bind(sIns, 1, m.id)
-                    bind(sIns, 2, m.roomId)
-                    bind(sIns, 3, m.personName)
-                    bind(sIns, 4, m.text)
-                    sqlite3_step(sIns)
-                }
+        let sql = """
+            INSERT OR REPLACE INTO messages
+            (id, room_id, parent_id, person_id, person_name, person_email, text, created, updated)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """
+        save(messages, sql: sql) { stmt, message in
+            bind(stmt, 1, message.id)
+            bind(stmt, 2, message.roomId)
+            bind(stmt, 3, message.parentId)
+            bind(stmt, 4, message.personId)
+            bind(stmt, 5, message.personName)
+            bind(stmt, 6, message.personEmail)
+            bind(stmt, 7, message.text)
+            sqlite3_bind_double(stmt, 8, message.created.timeIntervalSince1970)
+            if let updated = message.updated {
+                sqlite3_bind_double(stmt, 9, updated.timeIntervalSince1970)
+            } else {
+                sqlite3_bind_null(stmt, 9)
             }
         }
     }
 
     public func loadMessages(roomId: String, limit: Int = 200) -> [Message] {
-        lock.withLock {
-            let sql = """
-                SELECT id, room_id, parent_id, person_id, person_name, person_email, text, created, updated
-                FROM messages WHERE room_id = ? ORDER BY created ASC LIMIT ?;
-                """
-            guard let stmt = prepare(sql) else { return [] }
-            defer { sqlite3_finalize(stmt) }
+        let sql = """
+            SELECT id, room_id, parent_id, person_id, person_name, person_email, text, created, updated
+            FROM messages WHERE room_id = ? ORDER BY created ASC LIMIT ?
+            """
+        return rows(sql, bind: { stmt in
             bind(stmt, 1, roomId)
             sqlite3_bind_int(stmt, 2, Int32(limit))
-            return readMessages(stmt)
-        }
+        }, read: readMessage)
     }
 
     public func deleteMessage(id: String) {
-        lock.withLock {
-            inTransaction {
-                if let s1 = prepare("DELETE FROM messages WHERE id = ?;") {
-                    defer { sqlite3_finalize(s1) }
-                    bind(s1, 1, id)
-                    sqlite3_step(s1)
-                }
-                if let s2 = prepare("DELETE FROM messages_fts WHERE id = ?;") {
-                    defer { sqlite3_finalize(s2) }
-                    bind(s2, 1, id)
-                    sqlite3_step(s2)
-                }
-            }
-        }
+        executeBound("DELETE FROM messages WHERE id = ?", id)
     }
 
     public func searchMessages(query: String, roomId: String? = nil, limit: Int = 50) -> [Message] {
-        let tokens = query.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map { "\($0)*" }
+        let tokens = query.split { !$0.isLetter && !$0.isNumber }.map { "\($0)*" }
         guard !tokens.isEmpty else { return [] }
-        let ftsQuery = tokens.joined(separator: " ")
-
-        return lock.withLock {
-            let sql = roomId == nil
-                ? """
-                  SELECT m.id, m.room_id, m.parent_id, m.person_id, m.person_name, m.person_email, m.text, m.created, m.updated
-                  FROM messages_fts f JOIN messages m ON m.id = f.id
-                  WHERE messages_fts MATCH ? ORDER BY m.created DESC LIMIT ?;
-                  """
-                : """
-                  SELECT m.id, m.room_id, m.parent_id, m.person_id, m.person_name, m.person_email, m.text, m.created, m.updated
-                  FROM messages_fts f JOIN messages m ON m.id = f.id
-                  WHERE messages_fts MATCH ? AND m.room_id = ? ORDER BY m.created DESC LIMIT ?;
-                  """
-            guard let stmt = prepare(sql) else { return [] }
-            defer { sqlite3_finalize(stmt) }
-            bind(stmt, 1, ftsQuery)
-            if let roomId {
-                bind(stmt, 2, roomId)
-                sqlite3_bind_int(stmt, 3, Int32(limit))
-            } else {
-                sqlite3_bind_int(stmt, 2, Int32(limit))
-            }
-            return readMessages(stmt)
-        }
+        let sql = """
+            SELECT m.id, m.room_id, m.parent_id, m.person_id, m.person_name, m.person_email, m.text, m.created, m.updated
+            FROM message_search JOIN messages m ON m.rowid = message_search.rowid
+            WHERE message_search MATCH ?1 AND (?2 IS NULL OR m.room_id = ?2)
+            ORDER BY m.created DESC LIMIT ?3
+            """
+        return rows(sql, bind: { stmt in
+            bind(stmt, 1, tokens.joined(separator: " "))
+            bind(stmt, 2, roomId)
+            sqlite3_bind_int(stmt, 3, Int32(limit))
+        }, read: readMessage)
     }
 
-    // MARK: - Meetings
+    private func readMessage(_ stmt: OpaquePointer) -> Message {
+        Message(
+            id: colText(stmt, 0),
+            roomId: colText(stmt, 1),
+            parentId: colOptionalText(stmt, 2),
+            personId: colText(stmt, 3),
+            personName: colText(stmt, 4),
+            personEmail: colText(stmt, 5),
+            text: colText(stmt, 6),
+            created: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 7)),
+            updated: sqlite3_column_type(stmt, 8) == SQLITE_NULL ? nil : Date(timeIntervalSince1970: sqlite3_column_double(stmt, 8))
+        )
+    }
 
     public func saveMeetings(_ meetings: [Meeting]) {
-        lock.withLock {
-            inTransaction {
-                execLocked("DELETE FROM meetings;")
-                let sql = """
-                    INSERT INTO meetings (id, title, start_ts, end_ts, host_name, web_link, sip_address, meeting_number, state)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
-                    """
-                guard let stmt = prepare(sql) else { return }
-                defer { sqlite3_finalize(stmt) }
-                for m in meetings {
-                    sqlite3_reset(stmt)
-                    bind(stmt, 1, m.id)
-                    bind(stmt, 2, m.title)
-                    sqlite3_bind_double(stmt, 3, m.start.timeIntervalSince1970)
-                    sqlite3_bind_double(stmt, 4, m.end.timeIntervalSince1970)
-                    bind(stmt, 5, m.hostName)
-                    bindOptional(stmt, 6, m.webLink?.absoluteString)
-                    bindOptional(stmt, 7, m.sipAddress)
-                    bindOptional(stmt, 8, m.meetingNumber)
-                    bind(stmt, 9, m.state.rawValue)
-                    sqlite3_step(stmt)
-                }
-            }
+        let sql = """
+            INSERT INTO meetings (id, title, start_ts, end_ts, host_name, web_link, sip_address, meeting_number, state)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """
+        save(meetings, clearing: "meetings", sql: sql) { stmt, meeting in
+            bind(stmt, 1, meeting.id)
+            bind(stmt, 2, meeting.title)
+            sqlite3_bind_double(stmt, 3, meeting.start.timeIntervalSince1970)
+            sqlite3_bind_double(stmt, 4, meeting.end.timeIntervalSince1970)
+            bind(stmt, 5, meeting.hostName)
+            bind(stmt, 6, meeting.webLink?.absoluteString)
+            bind(stmt, 7, meeting.sipAddress)
+            bind(stmt, 8, meeting.meetingNumber)
+            bind(stmt, 9, meeting.state.rawValue)
         }
     }
 
     public func loadMeetings() -> [Meeting] {
-        lock.withLock {
-            let sql = """
-                SELECT id, title, start_ts, end_ts, host_name, web_link, sip_address, meeting_number, state
-                FROM meetings ORDER BY start_ts ASC;
-                """
-            guard let stmt = prepare(sql) else { return [] }
-            defer { sqlite3_finalize(stmt) }
-            var out: [Meeting] = []
-            while sqlite3_step(stmt) == SQLITE_ROW {
-                out.append(Meeting(
-                    id: colText(stmt, 0),
-                    title: colText(stmt, 1),
-                    start: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 2)),
-                    end: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 3)),
-                    hostName: colText(stmt, 4),
-                    webLink: colOptionalText(stmt, 5).flatMap(URL.init(string:)),
-                    sipAddress: colOptionalText(stmt, 6),
-                    meetingNumber: colOptionalText(stmt, 7),
-                    state: MeetingState(rawValue: colText(stmt, 8)) ?? .scheduled
-                ))
-            }
-            return out
+        let sql = """
+            SELECT id, title, start_ts, end_ts, host_name, web_link, sip_address, meeting_number, state
+            FROM meetings ORDER BY start_ts
+            """
+        return rows(sql) { stmt in
+            Meeting(
+                id: colText(stmt, 0),
+                title: colText(stmt, 1),
+                start: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 2)),
+                end: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 3)),
+                hostName: colText(stmt, 4),
+                webLink: colOptionalText(stmt, 5).flatMap(URL.init(string:)),
+                sipAddress: colOptionalText(stmt, 6),
+                meetingNumber: colOptionalText(stmt, 7),
+                state: MeetingState(rawValue: colText(stmt, 8)) ?? .scheduled
+            )
         }
     }
 
-    // MARK: - Drafts
-
     public func saveDraft(roomId: String, text: String) {
-        lock.withLock {
-            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                if let stmt = prepare("DELETE FROM drafts WHERE room_id = ?;") {
-                    defer { sqlite3_finalize(stmt) }
-                    bind(stmt, 1, roomId)
-                    sqlite3_step(stmt)
-                }
-            } else if let stmt = prepare("INSERT OR REPLACE INTO drafts (room_id, text) VALUES (?, ?);") {
-                defer { sqlite3_finalize(stmt) }
-                bind(stmt, 1, roomId)
-                bind(stmt, 2, text)
-                sqlite3_step(stmt)
-            }
+        if text.allSatisfy(\.isWhitespace) {
+            executeBound("DELETE FROM drafts WHERE room_id = ?", roomId)
+        } else {
+            executeBound("INSERT OR REPLACE INTO drafts (room_id, text) VALUES (?, ?)", roomId, text)
         }
     }
 
     public func loadDrafts() -> [String: String] {
+        let drafts = rows("SELECT room_id, text FROM drafts") { (colText($0, 0), colText($0, 1)) }
+        return Dictionary(uniqueKeysWithValues: drafts)
+    }
+
+    private func rows<T>(_ sql: String, bind: (OpaquePointer) -> Void = { _ in }, read: (OpaquePointer) -> T) -> [T] {
         lock.withLock {
-            guard let stmt = prepare("SELECT room_id, text FROM drafts;") else { return [:] }
+            guard let stmt = prepare(sql) else { return [] }
             defer { sqlite3_finalize(stmt) }
-            var out: [String: String] = [:]
-            while sqlite3_step(stmt) == SQLITE_ROW {
-                out[colText(stmt, 0)] = colText(stmt, 1)
-            }
-            return out
+            bind(stmt)
+            var result: [T] = []
+            while sqlite3_step(stmt) == SQLITE_ROW { result.append(read(stmt)) }
+            return result
         }
     }
 
-    // MARK: - SQLite Helpers
+    private func save<T>(
+        _ items: [T], clearing table: String? = nil, sql: String,
+        bind: (OpaquePointer, T) throws -> Void
+    ) {
+        lock.withLock {
+            guard let stmt = prepare(sql) else { return }
+            defer { sqlite3_finalize(stmt) }
+            do {
+                try exec("BEGIN IMMEDIATE")
+                if let table { try exec("DELETE FROM \(table)") }
+                for item in items {
+                    sqlite3_reset(stmt)
+                    try bind(stmt, item)
+                    guard sqlite3_step(stmt) == SQLITE_DONE else {
+                        throw WebexError.sqlite(String(cString: sqlite3_errmsg(db)))
+                    }
+                }
+                try exec("COMMIT")
+            } catch {
+                try? exec("ROLLBACK")
+            }
+        }
+    }
+
+    private func executeBound(_ sql: String, _ values: String...) {
+        lock.withLock {
+            guard let stmt = prepare(sql) else { return }
+            defer { sqlite3_finalize(stmt) }
+            for (index, value) in values.enumerated() { bind(stmt, Int32(index + 1), value) }
+            sqlite3_step(stmt)
+        }
+    }
 
     private func exec(_ sql: String) throws {
-        guard !sql.isEmpty else { return }
-        try lock.withLock {
-            var err: UnsafeMutablePointer<CChar>?
-            if sqlite3_exec(db, sql, nil, nil, &err) != SQLITE_OK {
-                let msg = err.map { String(cString: $0) } ?? "exec failed"
-                sqlite3_free(err)
-                throw WebexError.sqlite(msg)
-            }
+        guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
+            throw WebexError.sqlite(String(cString: sqlite3_errmsg(db)))
         }
-    }
-
-    private func execLocked(_ sql: String) {
-        sqlite3_exec(db, sql, nil, nil, nil)
-    }
-
-    private func inTransaction(_ body: () -> Void) {
-        execLocked("BEGIN IMMEDIATE;")
-        body()
-        execLocked("COMMIT;")
     }
 
     private func prepare(_ sql: String) -> OpaquePointer? {
@@ -399,39 +323,15 @@ public final class CacheStore: @unchecked Sendable {
         return sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK ? stmt : nil
     }
 
-    private func bind(_ stmt: OpaquePointer?, _ index: Int32, _ value: String) {
+    private func bind(_ stmt: OpaquePointer, _ index: Int32, _ value: String?) {
         sqlite3_bind_text(stmt, index, value, -1, sqliteTransient)
     }
 
-    private func bindOptional(_ stmt: OpaquePointer?, _ index: Int32, _ value: String?) {
-        if let value { bind(stmt, index, value) } else { sqlite3_bind_null(stmt, index) }
+    private func colText(_ stmt: OpaquePointer, _ index: Int32) -> String {
+        colOptionalText(stmt, index) ?? ""
     }
 
-    private func colText(_ stmt: OpaquePointer?, _ index: Int32) -> String {
-        sqlite3_column_text(stmt, index).map { String(cString: $0) } ?? ""
-    }
-
-    private func colOptionalText(_ stmt: OpaquePointer?, _ index: Int32) -> String? {
-        sqlite3_column_type(stmt, index) == SQLITE_NULL ? nil : colText(stmt, index)
-    }
-
-    private func readMessages(_ stmt: OpaquePointer?) -> [Message] {
-        var out: [Message] = []
-        while sqlite3_step(stmt) == SQLITE_ROW {
-            let updated: Date? = sqlite3_column_type(stmt, 8) == SQLITE_NULL
-                ? nil : Date(timeIntervalSince1970: sqlite3_column_double(stmt, 8))
-            out.append(Message(
-                id: colText(stmt, 0),
-                roomId: colText(stmt, 1),
-                parentId: colOptionalText(stmt, 2),
-                personId: colText(stmt, 3),
-                personName: colText(stmt, 4),
-                personEmail: colText(stmt, 5),
-                text: colText(stmt, 6),
-                created: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 7)),
-                updated: updated
-            ))
-        }
-        return out
+    private func colOptionalText(_ stmt: OpaquePointer, _ index: Int32) -> String? {
+        sqlite3_column_text(stmt, index).map { String(cString: $0) }
     }
 }

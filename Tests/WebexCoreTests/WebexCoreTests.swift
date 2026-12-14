@@ -1,11 +1,10 @@
 import Foundation
+import SQLite3
 import Testing
 @testable import WebexCore
 
 @Suite("WebexCore Tests")
 struct WebexCoreTests {
-
-    // MARK: - SQLite Cache & FTS5
 
     @Test("CacheStore persists spaces, messages, FTS5 search, edits, deletes and drafts")
     func cacheStorePersistenceAndSearch() throws {
@@ -32,6 +31,13 @@ struct WebexCoreTests {
 
         let hits = reopened.searchMessages(query: "SQLite instant")
         #expect(hits.map(\.id) == ["m2"])
+        #expect(reopened.searchMessages(query: "SQLite", roomId: "other").isEmpty)
+
+        var edited = m2
+        edited.text = "SQLite changes"
+        reopened.saveMessages([edited, edited])
+        #expect(reopened.searchMessages(query: "instant").isEmpty)
+        #expect(reopened.searchMessages(query: "changes", roomId: "s1").map(\.id) == ["m2"])
 
         reopened.deleteMessage(id: "m2")
         #expect(reopened.searchMessages(query: "SQLite").isEmpty)
@@ -41,40 +47,72 @@ struct WebexCoreTests {
         #expect(reopened.loadDrafts()["s1"] == nil)
     }
 
-    // MARK: - AppStore + DemoBackend
+    @Test("An existing message cache is reindexed once and remains searchable after edits")
+    func migrateSearchIndex() throws {
+        let path = URL.temporaryDirectory.appending(path: UUID().uuidString).path
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        var db: OpaquePointer?
+        try #require(sqlite3_open(path, &db) == SQLITE_OK)
+        let sql = """
+            CREATE TABLE messages (id TEXT PRIMARY KEY, room_id, parent_id, person_id, person_name, person_email, text, created, updated);
+            INSERT INTO messages VALUES ('m1', 's1', NULL, 'u1', 'Elena', 'elena@x.com', 'Original text', 123, NULL);
+            CREATE VIRTUAL TABLE messages_fts USING fts5(id UNINDEXED, room_id UNINDEXED, person_name, text);
+            """
+        let result = sqlite3_exec(db, sql, nil, nil, nil)
+        sqlite3_close(db)
+        try #require(result == SQLITE_OK)
+
+        let cache = try CacheStore(path: path)
+        var message = try #require(cache.searchMessages(query: "original").first)
+        message.text = "Revised text"
+        cache.saveMessages([message])
+
+        let reopened = try CacheStore(path: path)
+        #expect(reopened.searchMessages(query: "original").isEmpty)
+        #expect(reopened.searchMessages(query: "revised") == [message])
+    }
+
+    @Test("Space changes preserve other rooms until a full refresh")
+    func incrementalSpaceUpdates() throws {
+        let cache = try CacheStore()
+        let (spaces, _) = DemoBackend.makeBenchmarkFixture(spaceCount: 2, messagesPerSpace: 0)
+        cache.saveSpaces(spaces)
+        var updated = spaces[0]
+        updated.unreadCount = 1
+        cache.saveSpaces([updated], replacingAll: false)
+        #expect(cache.loadSpaces().map(\.unreadCount) == [1, 0])
+        cache.saveSpaces([])
+        #expect(cache.loadSpaces().isEmpty)
+    }
 
     @MainActor
     @Test("AppStore supports chats, groups, channels, threads, edit, delete and unread routing")
-    func messagingAndSpacesFlow() async {
-        let demo = DemoBackend()
-        let store = AppStore(backend: demo)
-        await store.switchToDemo()
+    func messagingAndSpacesFlow() async throws {
+        let store = AppStore()
+        await store.bootstrap(forceDemo: true)
 
         #expect(store.spaces(for: .chats).count == 2)
         #expect(store.spaces(for: .groups).count == 2)
         #expect(store.spaces(for: .channels).count == 3)
 
-        // Create a new channel under existing team
         let teamId = store.teams.first?.id
         await store.createSpace(title: "webrtc", kind: .channel, teamId: teamId, inviteEmail: nil)
         #expect(store.selectedSpace?.title == "webrtc")
         #expect(store.selectedSpace?.kind == .channel)
 
-        // Send a root message and a threaded reply
-        let roomId = store.selectedSpaceId!
+        let roomId = try #require(store.selectedSpaceId)
         store.updateDraft("Root post", for: roomId)
         await store.submitComposer()
-        let root = store.currentMessages.last!
+        let root = try #require(store.currentMessages.last)
         #expect(root.text == "Root post")
 
         store.replyingTo = root
         store.updateDraft("Thread reply", for: roomId)
         await store.submitComposer()
-        let reply = store.currentMessages.last!
+        let reply = try #require(store.currentMessages.last)
         #expect(reply.parentId == root.id)
         #expect(reply.text == "Thread reply")
 
-        // Edit and delete
         await store.editMessage(reply, newText: "Edited reply")
         #expect(store.currentMessages.last?.text == "Edited reply")
         #expect(store.currentMessages.last?.updated != nil)
@@ -82,17 +120,15 @@ struct WebexCoreTests {
         await store.deleteMessage(reply)
         #expect(store.currentMessages.count == 1)
 
-        // Search finds cached message
         store.search("Root", inRoomOnly: true)
         #expect(store.searchResults.map(\.id) == [root.id])
     }
 
     @MainActor
     @Test("AppStore handles meetings, audio/video calls, controls and incoming call events")
-    func callsAndMeetingsFlow() async {
-        let demo = DemoBackend()
-        let store = AppStore(backend: demo)
-        await store.switchToDemo()
+    func callsAndMeetingsFlow() async throws {
+        let store = AppStore()
+        await store.bootstrap(forceDemo: true)
 
         let initialMeetings = store.meetings.count
         await store.createMeeting(title: "Sprint Sync", start: .now, durationMinutes: 30, joinImmediately: true)
@@ -112,14 +148,12 @@ struct WebexCoreTests {
         await store.endCall()
         #expect(store.activeCall == nil)
 
-        // Start a 1:1 call directly from a space
-        let chat = store.spaces(for: .chats).first!
+        let chat = try #require(store.spaces(for: .chats).first)
         await store.startCall(in: chat, video: false)
         #expect(store.activeCall?.kind == .audio)
         #expect(store.activeCall?.spaceId == chat.id)
         await store.endCall()
 
-        // Incoming call event
         await store.triggerDemoIncomingCall()
         try? await Task.sleep(for: .milliseconds(50))
         #expect(store.incomingCall != nil)
@@ -128,8 +162,6 @@ struct WebexCoreTests {
         #expect(store.activeCall?.isVideoOn == true)
         await store.endCall()
     }
-
-    // MARK: - WebexAPI Decoding & Request Building
 
     @Test("WebexAPI builds authenticated requests and decodes Cisco Webex JSON payloads")
     func webexAPIRequestsAndDecoding() throws {
