@@ -19,7 +19,7 @@ private final class Fixture: URLProtocol {
             client?.urlProtocol(self, didFailWithError: URLError(.userAuthenticationRequired))
             return
         }
-        let member = #"{"personId":"p2","personEmail":"elena@example.org","personDisplayName":"Elena"}"#
+        let member = #"{"id":"membership-2","personId":"p2","personEmail":"elena@example.org","personDisplayName":"Elena"}"#
         var headers = [String: String]()
         var status = 200
         let json: String
@@ -34,6 +34,28 @@ private final class Fixture: URLProtocol {
             json = "{}"
         case ("GET", "/v1/people/me"):
             json = #"{"id":"p1","displayName":"Hannes Schneidermayer","emails":["hannes@inndevs.com"],"status":"active"}"#
+        case ("GET", "/v1/rooms") where url.query == "max=100&orgPublicSpaces=true":
+            json = #"{"items":[{"id":"open","title":"Artists","isPublic":true,"description":"Share your work"}]}"#
+        case ("POST", "/v1/rooms"):
+            let body = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]
+            if body?["isPublic"] as? Bool == true, body?["description"] as? String == "Share your work",
+               body?["title"] as? String == "Artists", body?["teamId"] == nil {
+                json = #"{"id":"open","title":"Artists","isPublic":true,"description":"Share your work"}"#
+            } else {
+                status = 400
+                json = "{}"
+            }
+        case ("PUT", "/v1/rooms/open"):
+            let body = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]
+            if body?["title"] as? String == "Studio", body?["isPublic"] as? Bool == false {
+                json = #"{"id":"open","title":"Studio","isPublic":false}"#
+            } else {
+                status = 400
+                json = "{}"
+            }
+        case ("DELETE", "/v1/memberships/membership-2"):
+            status = 204
+            json = ""
         case ("GET", "/v1/rooms") where url.query == "page=2":
             headers["Link"] = #"<https://other.example/v1/rooms>; rel="next""#
             json = #"{"items":[{"id":"r3","title":"eng","type":"group","teamId":"t1"}]}"#
@@ -302,6 +324,7 @@ struct WebexAPITests {
         let message = try await api.sendMessage(to: .space("r1"), text: "Notes", parentId: nil, file: file)
         let url = try #require(message.files.first)
         let cache = try CacheStore()
+        cache.saveSpaces([Space(id: "r1", title: "Files", kind: .group)])
         cache.saveMessages([message])
         #expect(cache.loadMessages(roomId: "r1").first?.files == [url])
         #expect(cache.searchMessages(query: "notes").first?.files == [url])
@@ -311,6 +334,18 @@ struct WebexAPITests {
         #expect(download.data == Data("Example notes".utf8))
         let external = try #require(URL(string: "https://example.org/v1/contents/test"))
         await #expect(throws: WebexError.self) { try await api.download(external) }
+    }
+
+    @Test func publicSpaceLifecycle() async throws {
+        let open = try await api.createSpace(title: "Artists", teamId: nil, publicDescription: "Share your work")
+        #expect(open.isPublic)
+        let publicRooms = try await api.publicSpaces()
+        #expect(publicRooms == [open])
+        let updated = try await api.updateSpace(id: open.id, title: "Studio", makePrivate: true)
+        #expect(updated.title == "Studio")
+        #expect(!updated.isPublic)
+        let member = try #require(try await api.members(roomId: open.id).first)
+        try await api.remove(member, roomId: open.id)
     }
 
     @Test func messageAndMembershipRequests() async throws {

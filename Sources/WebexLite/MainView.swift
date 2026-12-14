@@ -42,6 +42,7 @@ struct MainView: View {
             switch sheet {
             case .account: AccountSheet(store: store)
             case .shortcuts: ShortcutsSheet()
+            case .explore: PublicSpacesSheet(store: store)
             case .space(let kind, let email, let teamId):
                 NewSpaceSheet(store: store, kind: kind, email: email, teamId: teamId)
             case .schedule(let roomId, let editing): NewMeetingSheet(store: store, roomId: roomId, editing: editing)
@@ -221,6 +222,7 @@ struct CreateMenu: View {
             Button("Send a direct message", systemImage: "bubble.left") { panels.sheet = .space(.direct) }
             Button("Create a space", systemImage: "person.2") { panels.sheet = .space(.group) }
             Button("Create a team space", systemImage: "person.3") { panels.sheet = .space(.channel) }
+            Button("Explore public spaces", systemImage: "globe") { panels.sheet = .explore }
             if includeMeetings {
                 Divider()
                 Button("Schedule a meeting", systemImage: "calendar.badge.plus") { panels.sheet = .schedule(nil) }

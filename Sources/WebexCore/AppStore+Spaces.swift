@@ -14,6 +14,16 @@ public enum SpaceTab: String, CaseIterable, Sendable {
     case all = "All"
     case direct = "Direct"
     case spaces = "Spaces"
+    case publicSpaces = "Public"
+
+    func includes(_ space: Space) -> Bool {
+        switch self {
+        case .all: true
+        case .direct: space.kind == .direct
+        case .spaces: space.kind != .direct
+        case .publicSpaces: space.isPublic
+        }
+    }
 }
 
 public enum SpaceFilter: String, CaseIterable, Sendable {
@@ -39,8 +49,7 @@ extension AppStore {
 
     public var matchingSpaces: [Space] {
         spaces.filter { space in
-            if tab == .direct && space.kind != .direct { return false }
-            if tab == .spaces && space.kind == .direct { return false }
+            guard tab.includes(space) else { return false }
             return switch filter {
             case .all: true
             case .unread: space.unreadCount > 0
@@ -81,12 +90,24 @@ extension AppStore {
             }
             return space
         }
-        if spaces != refreshed {
-            spaces = refreshed
-            cache.saveSpaces(spaces)
+        guard spaces != refreshed else { return }
+        for id in previous.keys where !seen.contains(id) {
+            loaded.remove(id)
+            loadedMembers.remove(id)
+            attachments[id] = nil
+            onRead?(id)
         }
-        if selectedSpace == nil { openRoom(spaces.first?.id) }
-        if let id = selectedSpaceId, isReading(id) { markRead(id) }
+        searchResults.removeAll { !seen.contains($0.roomId) }
+        spaces = refreshed
+        cache.saveSpaces(spaces)
+        if selectedSpace == nil {
+            let next = section == .teams ? spaces.first { $0.kind == .channel } : matchingSpaces.first
+            openRoom((next ?? spaces.first)?.id)
+            if let space = selectedSpace {
+                if !tab.includes(space) { tab = .all }
+                if isReading(space.id) { markRead(space.id) }
+            }
+        }
     }
 
     private func isReading(_ id: String) -> Bool {
@@ -140,7 +161,8 @@ extension AppStore {
         let available = section == .teams ? spaces.filter { $0.kind == .channel } : spaces
         guard let room = available.first(where: { $0.id == id }) ?? available.first else { return }
         if selectedSpaceId != room.id { openRoom(room.id) }
-        if tab != .all && (tab == .direct) != (room.kind == .direct) { tab = .all }
+        if !tab.includes(room) { tab = .all }
+        if filter != .all && !matchingSpaces.contains(where: { $0.id == room.id }) { filter = .all }
         markRead(room.id)
         if !loaded.contains(room.id) { await loadMessages(for: room.id) }
     }
@@ -163,10 +185,15 @@ extension AppStore {
         return team
     }
 
-    public func createSpace(title: String, teamId: String? = nil, inviteEmail: String = "") async -> Bool {
+    public func createSpace(title: String, teamId: String? = nil, inviteEmail: String = "",
+                            publicDescription: String? = nil) async -> Bool {
         let email = inviteEmail.trimmed
+        let description = publicDescription?.trimmed
         guard !title.trimmed.isEmpty, email.isEmpty || email.isEmail,
-              let space = await perform({ try await $0.createSpace(title: title.trimmed, teamId: teamId) })
+              description == nil || (teamId == nil && description?.isEmpty == false),
+              let space = await perform({
+                  try await $0.createSpace(title: title.trimmed, teamId: teamId, publicDescription: description)
+              })
         else { return false }
         let session = cache
         upsertSpace(space)
@@ -174,6 +201,32 @@ extension AppStore {
         await selectSpace(space)
         if session === cache && !email.isEmpty { await invite(email, to: space.id) }
         return true
+    }
+
+    public func discoverSpaces() async -> [Space] {
+        await perform { try await $0.publicSpaces() } ?? []
+    }
+
+    public func join(_ space: Space) async -> Bool {
+        guard space.isPublic, !spaces.contains(where: { $0.id == space.id }),
+              let membership = await perform({ try await $0.invite(email: me.email, roomId: space.id) }) else { return false }
+        var joined = space
+        joined.members.append(membership)
+        upsertSpace(joined)
+        await selectSpace(joined)
+        return true
+    }
+
+    public func updateSpace(_ space: Space, title: String, makePrivate: Bool = false) async {
+        let title = title.trimmed
+        guard space.kind != .direct, !title.isEmpty, space.title != title || makePrivate && space.isPublic,
+              let updated = await perform({
+                  try await $0.updateSpace(id: space.id, title: title, makePrivate: makePrivate)
+              }), var room = spaces.first(where: { $0.id == space.id }) else { return }
+        room.title = updated.title
+        room.publicDescription = updated.publicDescription
+        if !tab.includes(room) { tab = .all }
+        upsertSpace(room)
     }
 
     public func people(matching query: String) async -> [Person] {
@@ -207,6 +260,19 @@ extension AppStore {
         if !room.members.contains(where: { $0.id == person.id }) { room.members.append(person) }
         upsertSpace(room)
         return true
+    }
+
+    public func remove(_ member: Person, from roomId: String) async {
+        guard let room = spaces.first(where: { $0.id == roomId }), room.kind != .direct,
+              room.members.contains(member),
+              await perform({ try await $0.remove(member, roomId: roomId) }) != nil else { return }
+        if member.id == me.id {
+            apply(spaces.filter { $0.id != roomId })
+            if let id = selectedSpaceId, !loaded.contains(id) { await loadMessages(for: id) }
+        } else if var room = spaces.first(where: { $0.id == roomId }) {
+            room.members.removeAll { $0.id == member.id }
+            upsertSpace(room)
+        }
     }
 
     func upsertSpace(_ space: Space) {

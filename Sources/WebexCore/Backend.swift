@@ -12,11 +12,14 @@ public protocol WebexBackend: Sendable {
     func people(matching query: String) async throws -> [Person]
     func listTeams() async throws -> [Team]
     func listSpaces() async throws -> [Space]
+    func publicSpaces() async throws -> [Space]
     func space(id: String) async throws -> Space
     func createTeam(name: String) async throws -> Team
-    func createSpace(title: String, teamId: String?) async throws -> Space
+    func createSpace(title: String, teamId: String?, publicDescription: String?) async throws -> Space
+    func updateSpace(id: String, title: String, makePrivate: Bool) async throws -> Space
     func members(roomId: String) async throws -> [Person]
     func invite(email: String, roomId: String) async throws -> Person
+    func remove(_ member: Person, roomId: String) async throws
     func message(id: String, roomId: String) async throws -> Message
     func listMessages(roomId: String, before: String?, max: Int) async throws -> [Message]
     func sendMessage(to recipient: Recipient, text: String, parentId: String?, file: URL?) async throws -> Message

@@ -14,6 +14,9 @@ struct ChatView: View {
     @Environment(Panels.self) private var panels
     @State private var activity = Activity.messages
     @State private var showPins = false
+    @State private var renaming = false
+    @State private var name = ""
+    @State private var makingPrivate = false
 
     private var favorite: Bool { store.favorites.contains(space.id) }
     private var muted: Bool { store.muted.contains(space.id) }
@@ -23,7 +26,8 @@ struct ChatView: View {
             return peer.status == .unknown ? peer.email : peer.status.label
         }
         let team = store.teams.first { $0.id == space.teamId }?.name
-        let people = space.members.isEmpty ? "Space" : "\(space.members.count) members"
+        if let description = space.publicDescription { return description.isEmpty ? "Public space" : description }
+        let people = space.members.isEmpty ? "Space" : space.members.count == 1 ? "1 member" : "\(space.members.count) members"
         return [team, people].compactMap { $0 }.joined(separator: " · ")
     }
 
@@ -35,7 +39,11 @@ struct ChatView: View {
             case .messages:
                 Timeline(store: store, space: space)
                 Divider()
-                Composer(store: store, space: space)
+                if space.isReadOnly {
+                    Label("This space is read-only", systemImage: "lock").foregroundStyle(.secondary).padding()
+                } else {
+                    Composer(store: store, space: space)
+                }
             case .people:
                 PeopleView(store: store, space: space)
             case .content:
@@ -45,6 +53,18 @@ struct ChatView: View {
             }
         }
         .onChange(of: store.revealMessageId) { _, id in if id != nil { activity = .messages } }
+        .alert("Rename space", isPresented: $renaming) {
+            TextField("Space name", text: $name)
+            Button("Rename") { Task { await store.updateSpace(space, title: name) } }
+                .disabled(name.trimmed.isEmpty || name.trimmed == space.title)
+            Button("Cancel", role: .cancel) {}
+        }
+        .alert("Make this space private?", isPresented: $makingPrivate) {
+            Button("Make private", role: .destructive) {
+                Task { await store.updateSpace(space, title: space.title, makePrivate: true) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("Only members can find it. You can’t make it public again.") }
     }
 
     private var header: some View {
@@ -52,6 +72,7 @@ struct ChatView: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     Text(space.title).font(.system(size: 18, weight: .semibold)).lineLimit(1)
+                    if space.isPublic { Image(systemName: "globe").foregroundStyle(.secondary).help("Public space") }
                     if space.isLocked { Image(systemName: "lock.fill").foregroundStyle(.secondary) }
                     Button { store.favorite(space.id) } label: {
                         Image(systemName: favorite ? "star.fill" : "star")
@@ -83,6 +104,12 @@ struct ChatView: View {
             Menu {
                 Button(muted ? "Unmute" : "Mute", systemImage: muted ? "bell" : "bell.slash") { store.mute(space.id) }
                 Button("Mark as Unread") { store.markRead(space.id, unread: true) }
+                if space.kind != .direct {
+                    Button("Rename space…") { name = space.title; renaming = true }
+                    if space.isPublic {
+                        Button("Make private…") { makingPrivate = true }
+                    }
+                }
                 Button("Copy space name") { copyToClipboard(space.title) }
                 Button("Refresh messages") { Task { await store.loadMessages(for: space.id) } }
             } label: {

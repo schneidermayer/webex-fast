@@ -6,6 +6,7 @@ public actor DemoBackend: WebexBackend {
     private let teammates: [Person]
     private var teams: [Team]
     private var spaces: [Space]
+    private var discoverable: [Space]
     private var messages: [String: [Message]]
     private var meetings: [Meeting]
     private let eventsChannel = AsyncStream<WebexEvent>.makeStream()
@@ -29,10 +30,15 @@ public actor DemoBackend: WebexBackend {
             Space(id: "dm-elena", title: "Elena Novak", kind: .direct, lastActivity: now.addingTimeInterval(-120), unreadCount: 1, members: [hannes, elena]),
             Space(id: "dm-lukas", title: "Lukas Weber", kind: .direct, lastActivity: now.addingTimeInterval(-1800), members: [hannes, lukas]),
             Space(id: "grp-launch", title: "Product launch", kind: .group, lastActivity: now.addingTimeInterval(-420), unreadCount: 2, members: [hannes, elena, lukas, sara]),
-            Space(id: "grp-design", title: "Design studio", kind: .group, lastActivity: now.addingTimeInterval(-3600), members: [hannes, sara, marco]),
+            Space(id: "grp-design", title: "Design studio", kind: .group, lastActivity: now.addingTimeInterval(-3600),
+                  publicDescription: "Share work in progress and ask for feedback.", members: [hannes, sara, marco]),
             Space(id: "ch-general", title: "general", kind: .channel, teamId: engTeam.id, lastActivity: now.addingTimeInterval(-300), members: [hannes, elena, lukas, sara, marco]),
             Space(id: "ch-perf", title: "design-review", kind: .channel, teamId: engTeam.id, lastActivity: now.addingTimeInterval(-900), unreadCount: 1, members: [hannes, elena, lukas]),
             Space(id: "ch-releases", title: "releases", kind: .channel, teamId: prodTeam.id, lastActivity: now.addingTimeInterval(-2400), members: [hannes, sara, marco]),
+        ]
+
+        self.discoverable = [
+            Space(id: "coffee", title: "Coffee club", kind: .group, publicDescription: "Find a coffee break near you.", members: [lukas]),
         ]
 
         func post(
@@ -107,6 +113,7 @@ public actor DemoBackend: WebexBackend {
 
     public func listTeams() async throws -> [Team] { teams }
     public func listSpaces() async throws -> [Space] { spaces.sorted { $0.lastActivity > $1.lastActivity } }
+    public func publicSpaces() -> [Space] { spaces.filter(\.isPublic) + discoverable }
     public func listMeetings() async throws -> [Meeting] { meetings.sorted { $0.start < $1.start } }
 
     public func createTeam(name: String) async throws -> Team {
@@ -116,17 +123,28 @@ public actor DemoBackend: WebexBackend {
     }
 
     public func space(id: String) throws -> Space {
-        guard let space = spaces.first(where: { $0.id == id }) else {
-            throw WebexError.invalidInput("Space not found.")
-        }
+        try spaces[roomIndex(id)]
+    }
+
+    public func createSpace(title: String, teamId: String?, publicDescription: String? = nil) -> Space {
+        let space = Space(id: UUID().uuidString, title: title, kind: teamId == nil ? .group : .channel,
+                          teamId: teamId, publicDescription: publicDescription, members: [currentUser])
+        spaces.insert(space, at: 0)
         return space
     }
 
-    public func createSpace(title: String, teamId: String?) -> Space {
-        let space = Space(id: UUID().uuidString, title: title, kind: teamId == nil ? .group : .channel,
-                          teamId: teamId, members: [currentUser])
-        spaces.insert(space, at: 0)
-        return space
+    public func updateSpace(id: String, title: String, makePrivate: Bool) throws -> Space {
+        let index = try roomIndex(id)
+        spaces[index].title = title
+        if makePrivate { spaces[index].publicDescription = nil }
+        return spaces[index]
+    }
+
+    private func roomIndex(_ id: String) throws -> Int {
+        guard let index = spaces.firstIndex(where: { $0.id == id }) else {
+            throw WebexError.invalidInput("Space not found.")
+        }
+        return index
     }
 
     public func members(roomId: String) -> [Person] {
@@ -134,14 +152,24 @@ public actor DemoBackend: WebexBackend {
     }
 
     public func invite(email: String, roomId: String) throws -> Person {
-        guard let index = spaces.firstIndex(where: { $0.id == roomId }) else {
-            throw WebexError.invalidInput("Space not found.")
+        if email == currentUser.email, let index = discoverable.firstIndex(where: { $0.id == roomId }) {
+            spaces.append(discoverable.remove(at: index))
         }
-        let person = contact(email)
+        let index = try roomIndex(roomId)
+        let person = email == currentUser.email ? currentUser : contact(email)
         if !spaces[index].members.contains(where: { $0.id == person.id }) {
             spaces[index].members.append(person)
         }
         return person
+    }
+
+    public func remove(_ member: Person, roomId: String) throws {
+        let index = try roomIndex(roomId)
+        spaces[index].members.removeAll { $0.id == member.id }
+        if member.id == currentUser.id {
+            let room = spaces.remove(at: index)
+            if room.isPublic { discoverable.append(room) }
+        }
     }
 
     private func contact(_ email: String) -> Person {

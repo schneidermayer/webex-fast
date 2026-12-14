@@ -12,6 +12,7 @@ struct WebexCoreTests {
             Message(id: "m\($0)", roomId: "room", personId: "p", personName: "Paul",
                     personEmail: "", text: "AND OR NOT near \($0)", created: time)
         }
+        cache.saveSpaces([Space(id: "room", title: "Test", kind: .group)])
         cache.saveMessages(messages.reversed())
         let latest = cache.loadMessages(roomId: "room", limit: 2)
         #expect(latest == Array(messages.suffix(2)))
@@ -79,6 +80,7 @@ struct WebexCoreTests {
         try #require(result == SQLITE_OK)
 
         let cache = try CacheStore(path: path)
+        cache.saveSpaces([Space(id: "s1", title: "Test", kind: .group)])
         var message = try #require(cache.searchMessages(query: "original").first)
         message.text = "Revised text"
         cache.saveMessages([message])
@@ -342,6 +344,40 @@ struct WebexCoreTests {
         #expect(updated.roomId == original.roomId)
         await store.joinMeeting(number: original.meetingNumber ?? "")
         #expect(store.activeCall?.title == plan.title)
+    }
+
+    @MainActor
+    @Test func publicSpacesAndMemberships() async throws {
+        let cache = try CacheStore()
+        let store = AppStore(cache: cache)
+        await store.bootstrap(forceDemo: true)
+        store.tab = .publicSpaces
+        #expect(store.matchingSpaces.count == 1)
+        let rooms = await store.discoverSpaces()
+        let room = try #require(rooms.first { space in !store.spaces.contains { $0.id == space.id } })
+        #expect(await store.join(room))
+        #expect(store.selectedSpaceId == room.id)
+        #expect(store.matchingSpaces.count == 2)
+        #expect(cache.loadSpaces().first { $0.id == room.id }?.publicDescription == room.publicDescription)
+        #expect(await !store.join(room))
+        let me = try #require(store.selectedSpace?.members.first { $0.id == store.me.id })
+        store.updateDraft("Watermelon", for: room.id)
+        await store.submitComposer()
+        await store.remove(me, from: room.id)
+        #expect(store.selectedSpaceId != room.id)
+        #expect(!cache.loadSpaces().contains { $0.id == room.id })
+        store.search("Watermelon")
+        #expect(store.searchResults.isEmpty)
+        #expect(await !store.createSpace(title: "Empty", publicDescription: "  "))
+        #expect(await !store.createSpace(title: "Team", teamId: "t-eng", publicDescription: "Public"))
+        #expect(await store.createSpace(title: "Open", inviteEmail: "sara@inndevs.com", publicDescription: "Meet up"))
+        let created = try #require(store.selectedSpace)
+        let sara = try #require(created.members.first { $0.email == "sara@inndevs.com" })
+        await store.remove(sara, from: created.id)
+        #expect(store.selectedSpace?.members == [store.me])
+        await store.updateSpace(created, title: "Studio", makePrivate: true)
+        #expect(store.selectedSpace?.title == "Studio")
+        #expect(store.selectedSpace?.isPublic == false)
     }
 
     @MainActor

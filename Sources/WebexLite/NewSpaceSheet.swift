@@ -10,12 +10,14 @@ struct NewSpaceSheet: View {
     @State private var title = ""
     @State private var message = ""
     @State private var newTeam = ""
+    @State private var isPublic = false
+    @State private var purpose = ""
     @State private var working = false
 
     private var valid: Bool {
         switch kind {
         case .direct: email.trimmed.isEmail && !message.trimmed.isEmpty
-        case .group: !title.trimmed.isEmpty && (email.trimmed.isEmpty || email.trimmed.isEmail)
+        case .group: !title.trimmed.isEmpty && (!isPublic || !purpose.trimmed.isEmpty) && (email.trimmed.isEmpty || email.trimmed.isEmail)
         case .channel: !title.trimmed.isEmpty && teamId != nil
         }
     }
@@ -55,6 +57,13 @@ struct NewSpaceSheet: View {
                 TextField(kind == .direct ? "Email address" : "Invite by email (optional)", text: $email)
                 if kind == .direct {
                     TextField("Write a message", text: $message, axis: .vertical).lineLimit(3...6)
+                } else {
+                    Toggle("Make this space public", isOn: $isPublic)
+                    if isPublic {
+                        TextField("Describe this space", text: $purpose, axis: .vertical).lineLimit(2...4)
+                        Text("Anyone in your organization can find and join this space.")
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
             if let error = store.errorBanner { Text(error).foregroundStyle(.red) }
@@ -68,7 +77,8 @@ struct NewSpaceSheet: View {
                             await store.sendDirect(to: email, text: message)
                         } else {
                             await store.createSpace(title: title, teamId: kind == .channel ? teamId : nil,
-                                                    inviteEmail: kind == .group ? email : "")
+                                                    inviteEmail: kind == .group ? email : "",
+                                                    publicDescription: kind == .group && isPublic ? purpose : nil)
                         }
                         working = false
                         if success { dismiss() }
@@ -83,5 +93,69 @@ struct NewSpaceSheet: View {
         .padding(24)
         .frame(width: 420)
         .onAppear { if teamId == nil { teamId = store.teams.first?.id } }
+    }
+}
+
+struct PublicSpacesSheet: View {
+    let store: AppStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var spaces: [Space]?
+    @State private var query = ""
+    @State private var joining = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("Explore public spaces").font(.title2.bold())
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+            TextField("Search by name or description", text: $query).textFieldStyle(.roundedBorder)
+            if let spaces {
+                let matches = spaces.filter {
+                    query.isEmpty || $0.title.localizedStandardContains(query)
+                        || $0.publicDescription?.localizedStandardContains(query) == true
+                }
+                if matches.isEmpty {
+                    ContentUnavailableView("No matching spaces", systemImage: "globe")
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 16) {
+                            ForEach(matches) { room in
+                                HStack(spacing: 12) {
+                                    Avatar(name: room.title)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(room.title).fontWeight(.semibold)
+                                        Text(room.publicDescription ?? "").foregroundStyle(.secondary).lineLimit(3)
+                                    }
+                                    Spacer()
+                                    if let joined = store.spaces.first(where: { $0.id == room.id }) {
+                                        Button("Open") {
+                                            dismiss()
+                                            Task { await store.selectSpace(joined) }
+                                        }
+                                    } else {
+                                        Button("Join") {
+                                            joining = true
+                                            Task {
+                                                if await store.join(room) { dismiss() }
+                                                joining = false
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            if let error = store.errorBanner { Text(error).foregroundStyle(.red) }
+        }
+        .padding(24)
+        .frame(width: 480, height: 360)
+        .disabled(joining)
+        .task { spaces = await store.discoverSpaces() }
     }
 }

@@ -23,6 +23,8 @@ public struct Person: Identifiable, Hashable, Sendable, Codable {
     public var email: String
     public var status: PresenceStatus
     public var avatar: URL?
+    public var membershipId: String?
+    public var isModerator: Bool?
 
     public init(id: String, displayName: String, email: String, status: PresenceStatus = .unknown, avatar: URL? = nil) {
         self.id = id
@@ -59,6 +61,9 @@ public struct Space: Identifiable, Hashable, Sendable, Codable {
     public var lastActivity: Date
     public var unreadCount: Int
     public var isLocked: Bool
+    public var isReadOnly: Bool
+    public var publicDescription: String?
+    public var isPublic: Bool { publicDescription != nil }
     public var members: [Person]
 
     public init(
@@ -69,6 +74,8 @@ public struct Space: Identifiable, Hashable, Sendable, Codable {
         lastActivity: Date = .now,
         unreadCount: Int = 0,
         isLocked: Bool = false,
+        isReadOnly: Bool = false,
+        publicDescription: String? = nil,
         members: [Person] = []
     ) {
         self.id = id
@@ -78,6 +85,8 @@ public struct Space: Identifiable, Hashable, Sendable, Codable {
         self.lastActivity = lastActivity
         self.unreadCount = unreadCount
         self.isLocked = isLocked
+        self.isReadOnly = isReadOnly
+        self.publicDescription = publicDescription
         self.members = members
     }
 }

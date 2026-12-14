@@ -110,10 +110,12 @@ struct Timeline: View {
             HStack {
                 let count = thread.replies.count
                 let label = count == 1 ? "1 reply" : "\(count) replies"
-                Button("Reply to thread", systemImage: "arrowshape.turn.up.left") {
-                    collapsed.remove(thread.id)
-                    store.beginEditing(nil)
-                    store.replyingTo = thread.root
+                if !space.isReadOnly {
+                    Button("Reply to thread", systemImage: "arrowshape.turn.up.left") {
+                        collapsed.remove(thread.id)
+                        store.beginEditing(nil)
+                        store.replyingTo = thread.root
+                    }
                 }
                 Button(hidden ? label : "Collapse", systemImage: hidden ? "chevron.down" : "chevron.up") {
                     collapsed.formSymmetricDifference([thread.id])
@@ -136,6 +138,7 @@ private struct MessageRow: View {
 
     private var own: Bool { message.personId == store.me.id }
     private var pinned: Bool { store.pinned.contains(message.id) }
+    private var writable: Bool { store.selectedSpace?.isReadOnly == false }
     var body: some View {
         let person = own ? store.me : store.selectedSpace?.members.first { $0.id == message.personId }
         let sender = person?.displayName ?? message.personName
@@ -171,7 +174,7 @@ private struct MessageRow: View {
         .overlay(alignment: .topTrailing) {
             if hovered {
                 HStack(spacing: 0) {
-                    IconButton("Reply in thread", "arrowshape.turn.up.left", size: 26, action: reply)
+                    if writable { IconButton("Reply in thread", "arrowshape.turn.up.left", size: 26, action: reply) }
                     IconButton(pinned ? "Unpin" : "Pin", pinned ? "pin.slash" : "pin", size: 26) { store.pin(message) }
                     Menu { actions } label: { Image(systemName: "ellipsis").frame(width: 26, height: 26) }
                         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
@@ -193,10 +196,10 @@ private struct MessageRow: View {
     }
 
     @ViewBuilder private var actions: some View {
-        Button("Reply in thread", systemImage: "arrowshape.turn.up.left", action: reply)
+        if writable { Button("Reply in thread", systemImage: "arrowshape.turn.up.left", action: reply) }
         Button("Copy", systemImage: "doc.on.doc") { copyToClipboard(message.text) }
         Button(pinned ? "Unpin for me" : "Pin for me", systemImage: "pin") { store.pin(message) }
-        if own {
+        if own && writable {
             Divider()
             if message.files.isEmpty { Button("Edit", systemImage: "pencil") { store.beginEditing(message) } }
             Button("Delete…", systemImage: "trash", role: .destructive) { deleting = message }

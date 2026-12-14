@@ -32,6 +32,10 @@ public final class WebexAPI: WebexBackend {
         try await list(RoomDTO.self, path: "rooms", query: ["sortBy": "lastactivity"]).map(\.model)
     }
 
+    public func publicSpaces() async throws -> [Space] {
+        try await list(RoomDTO.self, path: "rooms", query: ["orgPublicSpaces": "true"]).map(\.model)
+    }
+
     public func space(id: String) async throws -> Space {
         let room: RoomDTO = try await request("GET", path: "rooms/\(id)")
         return room.model
@@ -41,11 +45,22 @@ public final class WebexAPI: WebexBackend {
         try await request("POST", path: "teams", body: ["name": name])
     }
 
-    public func createSpace(title: String, teamId: String?) async throws -> Space {
-        var body = ["title": title]
+    public func createSpace(title: String, teamId: String?, publicDescription: String? = nil) async throws -> Space {
+        var body: [String: Any] = ["title": title]
         body["teamId"] = teamId
+        if let publicDescription {
+            body["isPublic"] = true
+            body["description"] = publicDescription
+        }
         let room: RoomDTO = try await request("POST", path: "rooms", body: body)
         return room.model
+    }
+
+    public func updateSpace(id: String, title: String, makePrivate: Bool) async throws -> Space {
+        var body: [String: Any] = ["title": title]
+        if makePrivate { body["isPublic"] = false }
+        let dto: RoomDTO = try await request("PUT", path: "rooms/\(id)", body: body)
+        return dto.model
     }
 
     public func members(roomId: String) async throws -> [Person] {
@@ -57,6 +72,11 @@ public final class WebexAPI: WebexBackend {
             "roomId": roomId, "personEmail": email,
         ])
         return member.person
+    }
+
+    public func remove(_ member: Person, roomId: String) async throws {
+        guard let id = member.membershipId else { throw WebexError.invalidInput("Refresh the people in this space.") }
+        try await send(makeRequest("DELETE", path: "memberships/\(id)"))
     }
 
     public func message(id: String, roomId: String) async throws -> Message {
@@ -307,13 +327,18 @@ private struct PersonDTO: Decodable {
 }
 
 private struct Membership: Decodable {
+    let id: String?
+    let isModerator: Bool?
     let personId: String
     let personEmail: String?
     let personDisplayName: String?
 
     var person: Person {
-        Person(id: personId, displayName: personDisplayName ?? personEmail ?? "Webex user",
-               email: personEmail ?? "", status: .unknown)
+        var member = Person(id: personId, displayName: personDisplayName ?? personEmail ?? "Webex user",
+                            email: personEmail ?? "")
+        member.membershipId = id
+        member.isModerator = isModerator
+        return member
     }
 }
 
@@ -325,6 +350,9 @@ private struct RoomDTO: Decodable {
     let lastActivity: String?
     let created: String?
     let isLocked: Bool?
+    let isPublic: Bool?
+    let isReadOnly: Bool?
+    let description: String?
 
     var model: Space {
         let kind: SpaceKind = if type == "direct" { .direct }
@@ -336,7 +364,9 @@ private struct RoomDTO: Decodable {
             kind: kind,
             teamId: teamId,
             lastActivity: WebexDate.parse(lastActivity ?? created) ?? .distantPast,
-            isLocked: isLocked ?? false
+            isLocked: isLocked ?? false,
+            isReadOnly: isReadOnly ?? false,
+            publicDescription: isPublic == true ? description ?? "" : nil
         )
     }
 }

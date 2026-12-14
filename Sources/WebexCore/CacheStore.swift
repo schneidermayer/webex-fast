@@ -38,7 +38,9 @@ public final class CacheStore: @unchecked Sendable {
                 last_activity REAL NOT NULL,
                 unread_count INTEGER NOT NULL,
                 is_locked INTEGER NOT NULL,
-                members_json TEXT NOT NULL
+                members_json TEXT NOT NULL,
+                public_description TEXT,
+                is_read_only INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS messages (
                 id TEXT PRIMARY KEY,
@@ -87,11 +89,11 @@ public final class CacheStore: @unchecked Sendable {
                 text TEXT NOT NULL
             );
             """)
-        if sqlite3_table_column_metadata(db, nil, "messages", "files", nil, nil, nil, nil, nil) != SQLITE_OK {
-            try exec("ALTER TABLE messages ADD COLUMN files TEXT")
-        }
-        if sqlite3_table_column_metadata(db, nil, "meetings", "room_id", nil, nil, nil, nil, nil) != SQLITE_OK {
-            try exec("ALTER TABLE meetings ADD COLUMN room_id TEXT")
+        for (table, name, type) in [
+            ("messages", "files", "TEXT"), ("meetings", "room_id", "TEXT"),
+            ("spaces", "public_description", "TEXT"), ("spaces", "is_read_only", "INTEGER NOT NULL DEFAULT 0"),
+        ] where sqlite3_table_column_metadata(db, nil, table, name, nil, nil, nil, nil, nil) != SQLITE_OK {
+            try exec("ALTER TABLE \(table) ADD COLUMN \(name) \(type)")
         }
         if let legacy = prepare("SELECT 1 FROM messages_fts LIMIT 0") {
             sqlite3_finalize(legacy)
@@ -130,8 +132,9 @@ public final class CacheStore: @unchecked Sendable {
 
     public func saveSpaces(_ spaces: [Space], replacingAll: Bool = true) {
         let sql = """
-            INSERT OR REPLACE INTO spaces (id, title, kind, team_id, last_activity, unread_count, is_locked, members_json)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT OR REPLACE INTO spaces
+            (id, title, kind, team_id, last_activity, unread_count, is_locked, members_json, public_description, is_read_only)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """
         save(spaces, clearing: replacingAll ? "spaces" : nil, sql: sql) { stmt, space in
             bind(stmt, 1, space.id)
@@ -143,12 +146,14 @@ public final class CacheStore: @unchecked Sendable {
             sqlite3_bind_int(stmt, 7, space.isLocked ? 1 : 0)
             let members = try encoder.encode(space.members)
             bind(stmt, 8, String(decoding: members, as: UTF8.self))
+            bind(stmt, 9, space.publicDescription)
+            sqlite3_bind_int(stmt, 10, space.isReadOnly ? 1 : 0)
         }
     }
 
     public func loadSpaces() -> [Space] {
         let sql = """
-            SELECT id, title, kind, team_id, last_activity, unread_count, is_locked, members_json
+            SELECT id, title, kind, team_id, last_activity, unread_count, is_locked, members_json, public_description, is_read_only
             FROM spaces ORDER BY last_activity DESC
             """
         return rows(sql) { stmt in
@@ -161,6 +166,8 @@ public final class CacheStore: @unchecked Sendable {
                 lastActivity: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 4)),
                 unreadCount: Int(sqlite3_column_int(stmt, 5)),
                 isLocked: sqlite3_column_int(stmt, 6) != 0,
+                isReadOnly: sqlite3_column_int(stmt, 9) != 0,
+                publicDescription: colOptionalText(stmt, 8),
                 members: (try? decoder.decode([Person].self, from: members)) ?? []
             )
         }
@@ -257,6 +264,7 @@ public final class CacheStore: @unchecked Sendable {
         let sql = """
             SELECT m.id, m.room_id, m.parent_id, m.person_id, m.person_name, m.person_email, m.text, m.created, m.updated, m.files
             FROM message_search JOIN messages m ON m.rowid = message_search.rowid
+            JOIN spaces s ON s.id = m.room_id
             WHERE message_search MATCH ?1 AND (?2 IS NULL OR m.room_id = ?2)
             ORDER BY m.created DESC LIMIT ?3
             """

@@ -7,11 +7,13 @@ struct PeopleView: View {
     @Environment(Panels.self) private var panels
     @State private var email = ""
     @State private var inviting = false
+    @State private var removing: Person?
 
     var body: some View {
+        let canManage = !space.isLocked || space.members.contains { $0.id == store.me.id && $0.isModerator == true }
         let people = space.members.filter { space.kind != .direct || $0.id != store.me.id }
         VStack(spacing: 14) {
-            if space.kind != .direct {
+            if space.kind != .direct && canManage {
                 HStack {
                     TextField("Invite by email", text: $email).textFieldStyle(.roundedBorder)
                     Button("Add person") {
@@ -33,10 +35,17 @@ struct PeopleView: View {
                                 Text(person.displayName).fontWeight(.medium)
                                 Text(person.email).textSelection(.enabled).foregroundStyle(.secondary)
                             }
+                            if person.isModerator == true { Text("Moderator").foregroundStyle(.secondary) }
                             Spacer()
                             if space.kind != .direct && person.id != store.me.id && !person.email.isEmpty {
                                 IconButton("Send a direct message", "bubble.left") {
                                     panels.sheet = .space(.direct, email: person.email)
+                                }
+                            }
+                            if space.kind != .direct && (canManage || person.id == store.me.id) {
+                                let own = person.id == store.me.id
+                                IconButton(own ? "Leave space" : "Remove from space", own ? "rectangle.portrait.and.arrow.right" : "person.badge.minus") {
+                                    removing = person
                                 }
                             }
                         }
@@ -45,6 +54,16 @@ struct PeopleView: View {
             }
         }
         .padding(20)
+        .alert(removing?.id == store.me.id ? "Leave space?" : "Remove from space?",
+               isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+               presenting: removing) { person in
+            Button(person.id == store.me.id ? "Leave" : "Remove", role: .destructive) {
+                Task { await store.remove(person, from: space.id) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { person in
+            Text(person.id == store.me.id ? space.title : "\(person.displayName) will lose access to \(space.title).")
+        }
         .task(id: space.id) { if store.mode == .live { await store.loadMembers(of: space.id) } }
     }
 }

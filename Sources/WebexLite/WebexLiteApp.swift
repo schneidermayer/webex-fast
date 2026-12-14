@@ -5,7 +5,7 @@ import WebexCore
 @Observable @MainActor
 final class Panels {
     enum Sheet: Identifiable, Hashable {
-        case account, shortcuts, space(SpaceKind, email: String = "", teamId: String? = nil)
+        case account, shortcuts, explore, space(SpaceKind, email: String = "", teamId: String? = nil)
         case schedule(String?, editing: Meeting? = nil), join
         var id: Self { self }
     }

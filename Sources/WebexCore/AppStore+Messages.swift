@@ -12,9 +12,7 @@ extension AppStore {
 
     public func search(_ query: String, inRoomOnly: Bool = false) {
         guard !query.trimmed.isEmpty else { searchResults = []; return }
-        let ids = Set(spaces.map(\.id))
         searchResults = cache.searchMessages(query: query, roomId: inRoomOnly ? selectedSpaceId : nil)
-            .filter { ids.contains($0.roomId) }
     }
 
     public func reveal(_ message: Message) async {
@@ -100,7 +98,7 @@ extension AppStore {
     }
 
     public func submitComposer() async {
-        guard let roomId = selectedSpaceId, !sending.contains(roomId) else { return }
+        guard let roomId = selectedSpaceId, selectedSpace?.isReadOnly != true, !sending.contains(roomId) else { return }
         let text = editingMessage == nil ? drafts[roomId] ?? "" : editText
         let file = editingMessage == nil ? attachments[roomId] : nil
         guard !text.trimmed.isEmpty || file != nil else { return }

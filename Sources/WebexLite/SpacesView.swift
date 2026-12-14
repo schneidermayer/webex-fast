@@ -37,10 +37,15 @@ struct SpacesView: View {
                         Button(tab.rawValue) { store.tab = tab }
                             .buttonStyle(PillStyle(selected: store.tab == tab))
                     }
-                    Spacer()
+                    Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 13)
+                .font(.callout)
+                .padding(.horizontal, 6)
                 .padding(.top, 5)
+                if store.tab == .publicSpaces {
+                    Button("Explore public spaces", systemImage: "globe") { panels.sheet = .explore }
+                        .buttonStyle(PillStyle(bordered: true)).padding(.top, 9)
+                }
                 if store.filter != .all {
                     HStack {
                         Text(store.filter.rawValue).font(.callout.weight(.medium))
@@ -146,6 +151,8 @@ struct SpacesView: View {
                         Text("Draft · \(draft)").foregroundStyle(.orange).font(.callout).lineLimit(1)
                     } else if let team, !teams {
                         Text(team).foregroundStyle(.secondary).font(.callout).lineLimit(1)
+                    } else if space.isPublic {
+                        Label("Public", systemImage: "globe").foregroundStyle(.secondary).font(.callout)
                     } else if status != .unknown {
                         Text(status.label).foregroundStyle(.secondary).font(.callout)
                     }
