@@ -13,6 +13,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             UNUserNotificationCenter.current().delegate = self
         } else {
             NSApp.setActivationPolicy(.regular)
+            if let icon = Bundle.module.url(forResource: "AppIcon", withExtension: "icns") {
+                NSApp.applicationIconImage = NSImage(contentsOf: icon)
+            }
         }
     }
 

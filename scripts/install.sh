@@ -23,7 +23,8 @@ while pgrep -x webex-lite >/dev/null 2>&1 && [ "$i" -lt 20 ]; do
 done
 
 APP_DIR="$HOME/Applications/webex-lite.app"
-mkdir -p "$APP_DIR/Contents/MacOS"
+mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
+cp Sources/WebexLite/AppIcon.icns "$APP_DIR/Contents/Resources/"
 cp -f ".build/release/webex-lite" "$APP_DIR/Contents/MacOS/webex-lite"
 
 cat > "$APP_DIR/Contents/Info.plist" <<PLIST
@@ -34,6 +35,7 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
   <key>CFBundleName</key><string>webex-lite</string>
   <key>CFBundleDisplayName</key><string>webex-lite</string>
   <key>CFBundleExecutable</key><string>webex-lite</string>
+  <key>CFBundleIconFile</key><string>AppIcon.icns</string>
   <key>CFBundleIdentifier</key><string>com.schneidermayer.webex-lite</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${VERSION}</string>
