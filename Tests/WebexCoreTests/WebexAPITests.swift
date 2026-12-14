@@ -8,6 +8,11 @@ private final class Fixture: URLProtocol {
     override func stopLoading() {}
 
     override func startLoading() {
+        let scope = request.value(forHTTPHeaderField: "Test-Scope")
+        if scope == "offline" {
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
+        }
         guard let url = request.url, url.host == "webexapis.com",
               request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token"
         else {
@@ -19,6 +24,9 @@ private final class Fixture: URLProtocol {
         var status = 200
         let json: String
         switch (request.httpMethod, url.path) {
+        case ("GET", "/v1/people/me") where scope == "rejected":
+            status = 401
+            json = "{}"
         case ("GET", "/v1/people/me"):
             json = #"{"id":"p1","displayName":"Hannes Schneidermayer","emails":["hannes@inndevs.com"],"status":"active"}"#
         case ("GET", "/v1/rooms") where url.query == "page=2":
@@ -32,8 +40,9 @@ private final class Fixture: URLProtocol {
         case ("POST", "/v1/memberships"):
             json = member
         case ("GET", "/v1/messages"):
+            let room = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "roomId" }
             json = """
-                {"items":[{"id":"m1","roomId":"r3","parentId":"m0","personId":"p1",
+                {"items":[{"id":"m1","roomId":"\(room?.value ?? "")","parentId":"m0","personId":"p1",
                 "personEmail":"hannes@inndevs.com","text":"Ship it","created":"2026-12-14T00:00:00.000Z"}]}
                 """
         case ("POST", "/v1/messages") where request.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data; boundary=") == true:
@@ -64,7 +73,7 @@ private final class Fixture: URLProtocol {
             }
         case ("GET", "/v1/meetings/no-link"):
             json = #"{"id":"no-link","webLink":"https://example.org/meeting"}"#
-        case ("GET", "/v1/meetings") where request.value(forHTTPHeaderField: "Test-Scope") == "messages":
+        case ("GET", "/v1/meetings") where scope == "messages":
             status = 403
             json = #"{"message":"Meeting scope missing"}"#
         case ("GET", "/v1/teams"):
@@ -100,21 +109,57 @@ private final class Fixture: URLProtocol {
 }
 
 struct WebexAPITests {
-    let api: WebexAPI
-
-    init() {
+    private static func client(scope: String = "", token: String = "test-token") -> WebexAPI {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [Fixture.self]
-        api = WebexAPI(token: "test-token", session: URLSession(configuration: config))
+        config.httpAdditionalHeaders = ["Test-Scope": scope]
+        return WebexAPI(token: token, session: URLSession(configuration: config))
+    }
+
+    private let api = client()
+
+    @MainActor
+    @Test func offlineRestartUsesOnlyTheVerifiedAccount() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let online = AppStore(directory: directory)
+        try #require(await online.connect(api, persistToken: false))
+        let room = try #require(online.selectedSpaceId)
+        online.updateDraft("Unsent", for: room)
+        online.favorite(room)
+        let file = directory.appending(path: "account.json")
+        let data = try String(contentsOf: file, encoding: .utf8)
+        #expect(!data.contains("test-token"))
+
+        let offline = AppStore(directory: directory)
+        try #require(await offline.connect(Self.client(scope: "offline"), persistToken: false))
+        #expect(offline.connectionStatus == .offline)
+        #expect(offline.mode == .live)
+        #expect(offline.me.id == online.me.id)
+        #expect(offline.drafts[room] == "Unsent")
+        #expect(offline.favorites.contains(room))
+        offline.search("Ship")
+        let message = try #require(offline.searchResults.first)
+        await offline.reveal(message)
+        #expect(offline.currentMessages.first == message)
+        #expect(offline.revealMessageId == message.id)
+        #expect(offline.errorBanner == nil)
+
+        let other = AppStore(directory: directory)
+        let wrong = Self.client(scope: "offline", token: "other")
+        #expect(await !other.connect(wrong, persistToken: false))
+        #expect(await !other.connect(Self.client(scope: "rejected"), persistToken: false))
+        #expect(other.errorBanner?.contains("401") == true)
+        #expect(other.spaces.isEmpty)
+        #expect(other.drafts.isEmpty)
+        await offline.signOut()
+        #expect(offline.mode == .demo)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
     }
 
     @MainActor
     @Test func limitedPermissionsStillLoadChats() async throws {
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [Fixture.self]
-        config.httpAdditionalHeaders = ["Test-Scope": "messages"]
-        let api = WebexAPI(token: "test-token", session: URLSession(configuration: config))
-        let store = AppStore(backend: api)
+        let store = AppStore(backend: Self.client(scope: "messages"))
         await store.syncAll()
         #expect(store.meetings.isEmpty)
         #expect(store.errorBanner?.contains("Meeting scope missing") == true)

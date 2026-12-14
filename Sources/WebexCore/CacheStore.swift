@@ -108,10 +108,11 @@ public final class CacheStore: @unchecked Sendable {
         sqlite3_close(db)
     }
 
-    public static func defaultPath(accountId: String) -> String {
-        let base = URL.applicationSupportDirectory.appending(path: "webex-lite", directoryHint: .isDirectory)
+    public static let directory = URL.applicationSupportDirectory.appending(path: "webex-lite", directoryHint: .isDirectory)
+
+    public static func defaultPath(accountId: String, directory: URL = directory) -> String {
         let safe = accountId.replacingOccurrences(of: "/", with: "_")
-        return base.appendingPathComponent("\(safe).sqlite").path
+        return directory.appendingPathComponent("\(safe).sqlite").path
     }
 
     public func saveTeams(_ teams: [Team]) {

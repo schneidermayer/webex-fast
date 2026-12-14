@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 
@@ -26,6 +27,30 @@ public protocol WebexBackend: Sendable {
     func startCall(space: Space, video: Bool) async throws -> CallSession
     func joinMeeting(_ meeting: Meeting, video: Bool) async throws -> CallSession
     func events() -> AsyncStream<WebexEvent>
+}
+
+struct CachedAccount: Codable {
+    let user: Person
+    let fingerprint: Data
+
+    init(user: Person, token: String) {
+        self.user = user
+        fingerprint = Data(SHA256.hash(data: Data(token.utf8)))
+    }
+
+    static func load(from file: URL, token: String) -> Person? {
+        guard let data = try? Data(contentsOf: file),
+              let account = try? JSONDecoder().decode(Self.self, from: data),
+              SHA256.hash(data: Data(token.utf8)) == account.fingerprint else { return nil }
+        return account.user
+    }
+}
+
+extension URLError {
+    var isOffline: Bool {
+        [.notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotFindHost,
+         .cannotConnectToHost, .dnsLookupFailed].contains(code)
+    }
 }
 
 public enum KeychainToken {

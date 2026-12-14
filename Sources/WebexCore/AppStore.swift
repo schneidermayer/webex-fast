@@ -33,7 +33,7 @@ public enum SpaceFilter: String, CaseIterable, Sendable {
 @MainActor
 @Observable
 public final class AppStore {
-    public var mode: AppMode = .demo
+    public var mode: AppMode { backend is DemoBackend ? .demo : .live }
     public private(set) var section: NavSection = .messaging
     public var tab: SpaceTab = .all
     public var filter: SpaceFilter = .all
@@ -74,14 +74,18 @@ public final class AppStore {
     public var isCallMinimized = false
     public var searchQuery = ""
     public var searchResults: [Message] = []
-    public var connectionStatus = "Connecting…"
+    public private(set) var connectionStatus = ConnectionStatus.connecting
     public var errorBanner: String?
 
     private var backend: any WebexBackend
     private var cache: CacheStore
+    public private(set) var hasKeychainToken = false
+    private let directory: URL
+    private var accountFile: URL { directory.appending(path: "account.json") }
     @ObservationIgnored private var eventTask: Task<Void, Never>?
 
-    public init(backend: (any WebexBackend)? = nil, cache: CacheStore? = nil) {
+    public init(backend: (any WebexBackend)? = nil, cache: CacheStore? = nil, directory: URL = CacheStore.directory) {
+        self.directory = directory
         self.backend = backend ?? DemoBackend()
         self.cache = cache ?? (try! CacheStore())
     }
@@ -140,58 +144,88 @@ public final class AppStore {
     }
 
     public func bootstrap(forceDemo: Bool = false) async {
-        if !forceDemo, let token = ProcessInfo.processInfo.environment["WEBEX_ACCESS_TOKEN"] ?? KeychainToken.load(), !token.isEmpty {
-            await connectLive(token: token, persistToken: false)
-        } else if mode == .demo, backend is DemoBackend {
-            await startSession()
-        } else {
-            await switchToDemo()
+        guard eventTask == nil else { return }
+        if forceDemo {
+            if mode == .demo { await startSession() } else { await switchToDemo() }
+            return
         }
+        let environment = ProcessInfo.processInfo.environment["WEBEX_ACCESS_TOKEN"]
+        guard let token = environment ?? KeychainToken.load() else {
+            await startSession()
+            return
+        }
+        hasKeychainToken = environment == nil
+        guard await !connectLive(token: token, persistToken: false) else { return }
+        let failure = errorBanner
+        await startSession()
+        errorBanner = failure
     }
 
     public func switchToDemo() async {
         do {
             cache = try CacheStore()
             backend = DemoBackend()
-            mode = .demo
             await startSession()
         } catch {
             errorBanner = error.localizedDescription
         }
     }
 
-    public func connectLive(token: String, persistToken: Bool = true) async {
-        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
+    @discardableResult
+    public func connectLive(token: String, persistToken: Bool = true) async -> Bool {
+        guard !token.trimmed.isEmpty else {
             errorBanner = "Paste a valid Webex access token."
-            return
+            return false
         }
-        errorBanner = nil
-        connectionStatus = "Connecting to Webex…"
+        return await connect(WebexAPI(token: token.trimmed), persistToken: persistToken)
+    }
 
-        let api = WebexAPI(token: trimmed)
+    func connect(_ api: WebexAPI, persistToken: Bool) async -> Bool {
         let previous = cache
         do {
-            let user = try await api.me()
-            guard cache === previous else { return }
-            cache = try CacheStore(path: CacheStore.defaultPath(accountId: user.id))
-            if persistToken { KeychainToken.save(trimmed) }
-            mode = .live
+            let user: Person
+            var offline = false
+            do {
+                user = try await api.me()
+            } catch let error as URLError where !persistToken && error.isOffline {
+                guard let saved = CachedAccount.load(from: accountFile, token: api.token) else { throw error }
+                user = saved
+                offline = true
+            }
+            guard cache === previous else { return false }
+            let next = try CacheStore(path: CacheStore.defaultPath(accountId: user.id, directory: directory))
+            if persistToken {
+                guard KeychainToken.save(api.token) else {
+                    throw WebexError.invalidInput("Couldn’t save the Webex token to Keychain.")
+                }
+                hasKeychainToken = true
+            }
+            if !offline {
+                let profile = CachedAccount(user: user, token: api.token)
+                try? JSONEncoder().encode(profile).write(to: accountFile, options: .atomic)
+            }
+            cache = next
             backend = api
-            await startSession(user: user)
+            await startSession(user: user, offline: offline)
+            return true
         } catch {
-            guard cache === previous else { return }
-            errorBanner = error.localizedDescription
-            connectionStatus = "Connection failed"
+            if cache === previous { errorBanner = error.localizedDescription }
+            return false
         }
     }
 
     public func signOut() async {
-        KeychainToken.delete()
+        guard !hasKeychainToken || KeychainToken.delete() else {
+            errorBanner = "Couldn’t remove the Webex token from Keychain."
+            return
+        }
+        hasKeychainToken = false
+        try? FileManager.default.removeItem(at: accountFile)
         await switchToDemo()
     }
 
     public func syncAll(user: Person? = nil) async {
+        errorBanner = nil
         let session = cache
         async let groups = perform { try await $0.listTeams() }
         async let schedule = perform { try await $0.listMeetings() }
@@ -201,7 +235,7 @@ public final class AppStore {
         else if let profile = await perform({ try await $0.me() }) { me = profile }
         if let rooms = await rooms, session === cache {
             apply(rooms)
-            connectionStatus = mode == .demo ? "Demo" : "Connected"
+            if connectionStatus != .polling { connectionStatus = mode == .demo ? .demo : .connected }
             if let id = selectedSpaceId { await loadMessages(for: id) }
         }
         if let groups = await groups, session === cache, groups != teams {
@@ -309,7 +343,9 @@ public final class AppStore {
         }
         let previous = messagesBySpace[roomId] ?? []
         let before = earlier ? previous.first : nil
-        let page = await perform { try await $0.listMessages(roomId: roomId, before: before?.id, max: Self.pageSize) }
+        let page = connectionStatus == .offline ? nil : await perform {
+            try await $0.listMessages(roomId: roomId, before: before?.id, max: Self.pageSize)
+        }
         guard session === cache else { return }
         let batch = page ?? cache.loadMessages(roomId: roomId, before: before, limit: Self.pageSize)
         if batch.count == Self.pageSize { hasEarlier.insert(roomId) } else { hasEarlier.remove(roomId) }
@@ -404,7 +440,13 @@ public final class AppStore {
             let value = try await action(backend)
             return session === cache ? value : nil
         } catch {
-            if session === cache && !Task.isCancelled { errorBanner = error.localizedDescription }
+            guard session === cache, !Task.isCancelled else { return nil }
+            if let error = error as? URLError, error.isOffline {
+                connectionStatus = .offline
+            } else {
+                if case WebexError.unauthorized = error { connectionStatus = .signIn }
+                errorBanner = error.localizedDescription
+            }
             return nil
         }
     }
@@ -582,8 +624,9 @@ public final class AppStore {
 
     // MARK: - Sessions and events
 
-    private func startSession(user: Person? = nil) async {
+    private func startSession(user: Person? = nil, offline: Bool = false) async {
         eventTask?.cancel()
+        connectionStatus = offline ? .offline : .connecting
         back = []
         forward = []
         section = .messaging
@@ -615,10 +658,16 @@ public final class AppStore {
         pinned = cache.marks("pin")
         selectedSpaceId = spaces.first?.id
         if let id = selectedSpaceId {
-            messagesBySpace[id] = cache.loadMessages(roomId: id)
+            let messages = cache.loadMessages(roomId: id, limit: Self.pageSize)
+            messagesBySpace[id] = messages
+            if messages.count == Self.pageSize { hasEarlier.insert(id) }
         }
         let session = cache
-        await syncAll(user: user)
+        if let user, offline {
+            me = user
+        } else {
+            await syncAll(user: user)
+        }
         guard cache === session else { return }
 
         let stream = backend.events()
@@ -665,6 +714,14 @@ public final class AppStore {
             current.lastActivity = latest.created
             upsertSpace(current)
         case .refresh:
+            if connectionStatus == .signIn { return }
+            if connectionStatus == .offline {
+                if let profile = await perform({ try await $0.me() }) {
+                    connectionStatus = .polling
+                    await syncAll(user: profile)
+                }
+                return
+            }
             guard let rooms = await perform({ try await $0.listSpaces() }) else { return }
             apply(rooms)
             if let id = selectedSpaceId, !loaded.contains(id) { await loadMessages(for: id) }
@@ -679,10 +736,12 @@ public final class AppStore {
             cache.saveMeetings(meetings)
         case .incomingCall(let call):
             if canStartCall { incomingCall = call }
-        case .connected:
-            connectionStatus = mode == .demo ? "Demo" : "Connected"
-        case .disconnected(let reason):
-            connectionStatus = reason
+        case .connection(let status):
+            if connectionStatus == .offline && status == .connected {
+                await syncAll()
+            } else if connectionStatus != .offline && connectionStatus != .signIn {
+                connectionStatus = status
+            }
         }
     }
 

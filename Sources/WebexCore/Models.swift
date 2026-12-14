@@ -308,6 +308,16 @@ public struct CallSession: Identifiable, Equatable, Sendable {
     }
 }
 
+public enum ConnectionStatus: String, Sendable {
+    case demo = "Demo"
+    case connecting = "Connecting…"
+    case connected = "Connected"
+    case reconnecting = "Reconnecting…"
+    case polling = "Connected via polling"
+    case offline = "Offline"
+    case signIn = "Sign in again"
+}
+
 public enum WebexEvent: Sendable {
     case messageReceived(Message)
     case messageUpdated(Message)
@@ -316,8 +326,7 @@ public enum WebexEvent: Sendable {
     case refresh
     case meetingUpdated(Meeting)
     case incomingCall(CallSession)
-    case connected
-    case disconnected(String)
+    case connection(ConnectionStatus)
 }
 
 public enum WebexError: LocalizedError, Sendable {

@@ -3,7 +3,7 @@ import Foundation
 public final class WebexAPI: WebexBackend {
     public static let defaultBaseURL = URL(string: "https://webexapis.com/v1")!
 
-    private let token: String
+    let token: String
     private let baseURL: URL
     private let session: URLSession
 
@@ -160,7 +160,7 @@ public final class WebexAPI: WebexBackend {
                         continuation.yield(event)
                     }
                 } catch {
-                    continuation.yield(.disconnected("Connected via polling"))
+                    continuation.yield(.connection(.polling))
                     while !Task.isCancelled {
                         do { try await Task.sleep(for: .seconds(15)) } catch { break }
                         continuation.yield(.refresh)

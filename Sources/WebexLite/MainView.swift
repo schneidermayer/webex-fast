@@ -88,8 +88,9 @@ struct MainView: View {
             Spacer(minLength: 4)
             Button { panels.sheet = .account } label: {
                 HStack(spacing: 6) {
-                    Circle().fill(store.mode == .demo ? Color.orange : .webexGreen).frame(width: 7, height: 7)
-                    Text(store.connectionStatus).font(.callout).lineLimit(1)
+                    Circle().fill([.connected, .polling].contains(store.connectionStatus) ? Color.webexGreen : .orange)
+                        .frame(width: 7, height: 7)
+                    Text(store.connectionStatus.rawValue).font(.callout).lineLimit(1)
                 }
                 .padding(.horizontal, 12).frame(height: 27)
                 .overlay(Capsule().stroke(.primary.opacity(0.28)))

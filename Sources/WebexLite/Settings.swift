@@ -16,14 +16,14 @@ struct AccountSheet: View {
                 Avatar(name: store.me.displayName, status: store.me.status, size: 44)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(store.me.displayName).font(.title2.bold())
-                    Text(store.connectionStatus).foregroundStyle(.secondary)
+                    Text(store.connectionStatus.rawValue).foregroundStyle(.secondary)
                 }
                 Spacer()
-                if store.mode == .live {
-                    Button("Sign Out") {
+                if store.mode == .live || store.hasKeychainToken {
+                    Button(store.mode == .live ? "Sign Out" : "Forget token") {
                         Task {
                             await store.signOut()
-                            dismiss()
+                            if !store.hasKeychainToken { dismiss() }
                         }
                     }
                 }
@@ -50,9 +50,9 @@ struct AccountSheet: View {
                 Button("Connect") {
                     connecting = true
                     Task {
-                        await store.connectLive(token: token)
+                        let connected = await store.connectLive(token: token)
                         connecting = false
-                        if store.mode == .live && store.connectionStatus != "Connection failed" { dismiss() }
+                        if connected { dismiss() }
                     }
                 }
                 .keyboardShortcut(.defaultAction)

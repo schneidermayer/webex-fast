@@ -16,7 +16,7 @@ struct MercuryClient: Sendable {
                 try Task.checkCancellation()
                 failures += 1
                 guard failures < 3 else { throw error }
-                onEvent(.disconnected("Reconnecting…"))
+                onEvent(.connection(.reconnecting))
                 try await Task.sleep(for: .seconds(2 * failures))
                 onEvent(.refresh)
             }
@@ -73,7 +73,7 @@ struct MercuryClient: Sendable {
             }
             if !connected {
                 connected = true
-                onEvent(.connected)
+                onEvent(.connection(.connected))
             }
             if let event = frame.event { onEvent(event) }
         }

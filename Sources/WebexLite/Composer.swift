@@ -19,7 +19,8 @@ struct Composer: View {
 
     private var file: URL? { editing ? nil : store.attachments[space.id] }
     private var sending: Bool { store.sending.contains(space.id) }
-    private var canSend: Bool { !sending && (file != nil || !input.wrappedValue.trimmed.isEmpty) }
+    private var offline: Bool { store.connectionStatus == .offline || store.connectionStatus == .signIn }
+    private var canSend: Bool { !offline && !sending && (file != nil || !input.wrappedValue.trimmed.isEmpty) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -125,7 +126,8 @@ struct Composer: View {
                     .task { if space.members.isEmpty { await store.loadMembers(of: space.id) } }
                 }
             Spacer()
-            Text("Shift + Enter for a new line").font(.caption).foregroundStyle(.secondary)
+            Text(offline ? "Reconnect to send" : "Shift + Enter for a new line")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
