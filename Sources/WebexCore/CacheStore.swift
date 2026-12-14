@@ -49,7 +49,8 @@ public final class CacheStore: @unchecked Sendable {
                 person_email TEXT NOT NULL,
                 text TEXT NOT NULL,
                 created REAL NOT NULL,
-                updated REAL
+                updated REAL,
+                files TEXT
             );
             CREATE INDEX IF NOT EXISTS idx_messages_room_created ON messages(room_id, created);
             CREATE VIRTUAL TABLE IF NOT EXISTS message_search USING fts5(person_name, text, content='messages');
@@ -81,6 +82,9 @@ public final class CacheStore: @unchecked Sendable {
                 text TEXT NOT NULL
             );
             """)
+        if sqlite3_table_column_metadata(db, nil, "messages", "files", nil, nil, nil, nil, nil) != SQLITE_OK {
+            try exec("ALTER TABLE messages ADD COLUMN files TEXT")
+        }
         if let legacy = prepare("SELECT 1 FROM messages_fts LIMIT 0") {
             sqlite3_finalize(legacy)
             try exec("""
@@ -157,8 +161,8 @@ public final class CacheStore: @unchecked Sendable {
         guard !messages.isEmpty else { return }
         let sql = """
             INSERT OR REPLACE INTO messages
-            (id, room_id, parent_id, person_id, person_name, person_email, text, created, updated)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (id, room_id, parent_id, person_id, person_name, person_email, text, created, updated, files)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """
         save(messages, sql: sql) { stmt, message in
             bind(stmt, 1, message.id)
@@ -174,12 +178,13 @@ public final class CacheStore: @unchecked Sendable {
             } else {
                 sqlite3_bind_null(stmt, 9)
             }
+            bind(stmt, 10, message.files.isEmpty ? nil : try String(decoding: encoder.encode(message.files), as: UTF8.self))
         }
     }
 
     public func loadMessages(roomId: String, before: Message? = nil, limit: Int = 200) -> [Message] {
         let sql = """
-            SELECT id, room_id, parent_id, person_id, person_name, person_email, text, created, updated
+            SELECT id, room_id, parent_id, person_id, person_name, person_email, text, created, updated, files
             FROM messages WHERE room_id = ?1 AND (?2 IS NULL OR (created, id) < (?2, ?3))
             ORDER BY created DESC, id DESC LIMIT ?4
             """
@@ -204,7 +209,7 @@ public final class CacheStore: @unchecked Sendable {
 
     func pinnedMessages(roomId: String) -> [Message] {
         let sql = """
-            SELECT id, room_id, parent_id, person_id, person_name, person_email, text, created, updated
+            SELECT id, room_id, parent_id, person_id, person_name, person_email, text, created, updated, files
             FROM messages WHERE room_id = ? AND id IN (SELECT id FROM marks WHERE kind = 'pin')
             ORDER BY created DESC
             """
@@ -219,7 +224,7 @@ public final class CacheStore: @unchecked Sendable {
         let tokens = query.split { !$0.isLetter && !$0.isNumber }.map { "\"\($0)\"*" }
         guard !tokens.isEmpty else { return [] }
         let sql = """
-            SELECT m.id, m.room_id, m.parent_id, m.person_id, m.person_name, m.person_email, m.text, m.created, m.updated
+            SELECT m.id, m.room_id, m.parent_id, m.person_id, m.person_name, m.person_email, m.text, m.created, m.updated, m.files
             FROM message_search JOIN messages m ON m.rowid = message_search.rowid
             WHERE message_search MATCH ?1 AND (?2 IS NULL OR m.room_id = ?2)
             ORDER BY m.created DESC LIMIT ?3
@@ -240,6 +245,7 @@ public final class CacheStore: @unchecked Sendable {
             personName: colText(stmt, 4),
             personEmail: colText(stmt, 5),
             text: colText(stmt, 6),
+            files: colOptionalText(stmt, 9).flatMap { try? decoder.decode([URL].self, from: Data($0.utf8)) } ?? [],
             created: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 7)),
             updated: sqlite3_column_type(stmt, 8) == SQLITE_NULL ? nil : Date(timeIntervalSince1970: sqlite3_column_double(stmt, 8))
         )

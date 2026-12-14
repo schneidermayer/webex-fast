@@ -88,6 +88,7 @@ public struct Message: Identifiable, Hashable, Sendable, Codable {
     public var personName: String
     public var personEmail: String
     public var text: String
+    public var files: [URL]
     public let created: Date
     public var updated: Date?
 
@@ -99,6 +100,7 @@ public struct Message: Identifiable, Hashable, Sendable, Codable {
         personName: String,
         personEmail: String,
         text: String,
+        files: [URL] = [],
         created: Date = .now,
         updated: Date? = nil
     ) {
@@ -109,6 +111,7 @@ public struct Message: Identifiable, Hashable, Sendable, Codable {
         self.personName = personName
         self.personEmail = personEmail
         self.text = text
+        self.files = files
         self.created = created
         self.updated = updated
     }

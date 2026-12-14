@@ -36,6 +36,11 @@ private final class Fixture: URLProtocol {
                 {"items":[{"id":"m1","roomId":"r3","parentId":"m0","personId":"p1",
                 "personEmail":"hannes@inndevs.com","text":"Ship it","created":"2026-12-14T00:00:00.000Z"}]}
                 """
+        case ("POST", "/v1/messages") where request.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data; boundary=") == true:
+            json = #"{"id":"sent","roomId":"r1","text":"Notes","files":["https://webexapis.com/v1/contents/test"]}"#
+        case ("GET", "/v1/contents/test"):
+            headers["Content-Disposition"] = #"attachment; filename="Review.txt""#
+            json = "Example notes"
         case ("POST", "/v1/messages"):
             let body = try? JSONDecoder().decode([String: String].self, from: bodyData)
             if body == ["toPersonEmail": "elena@example.org", "markdown": "Ready?"] {
@@ -117,6 +122,34 @@ struct WebexAPITests {
         #expect(meetings.first?.start.ISO8601Format() == "2026-12-14T09:00:00Z")
         #expect(meetings.first?.webLink?.absoluteString == "https://meet.webex.com/m/1")
         await #expect(throws: WebexError.self) { try await api.space(id: "forbidden") }
+    }
+
+    @Test func attachmentTransferAndCache() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appending(path: "Review.txt")
+        try Data("Example notes".utf8).write(to: file)
+        let upload = Upload()
+        defer { try? FileManager.default.removeItem(at: upload.body) }
+        try upload.write(file, fields: ["roomId": "r1"])
+        let body = try String(contentsOf: upload.body, encoding: .utf8)
+        #expect(body.contains("name=\"roomId\"\r\n\r\nr1\r\n"))
+        #expect(body.contains("name=\"files\"; filename=\"Review.txt\"\r\nContent-Type: text/plain"))
+        #expect(body.hasSuffix("Example notes\r\n--\(upload.boundary)--\r\n"))
+
+        let message = try await api.sendMessage(to: .space("r1"), text: "Notes", parentId: nil, file: file)
+        let url = try #require(message.files.first)
+        let cache = try CacheStore()
+        cache.saveMessages([message])
+        #expect(cache.loadMessages(roomId: "r1").first?.files == [url])
+        #expect(cache.searchMessages(query: "notes").first?.files == [url])
+
+        let download = try await api.download(url)
+        #expect(download.name == "Review.txt")
+        #expect(download.data == Data("Example notes".utf8))
+        let external = try #require(URL(string: "https://example.org/v1/contents/test"))
+        await #expect(throws: WebexError.self) { try await api.download(external) }
     }
 
     @Test func messageAndMembershipRequests() async throws {

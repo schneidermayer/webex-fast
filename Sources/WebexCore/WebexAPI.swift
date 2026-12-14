@@ -7,7 +7,7 @@ public final class WebexAPI: WebexBackend {
     private let baseURL: URL
     private let session: URLSession
 
-    public init(token: String, baseURL: URL = defaultBaseURL, session: URLSession = .shared) {
+    public init(token: String, baseURL: URL = defaultBaseURL, session: URLSession = URLSession(configuration: .ephemeral)) {
         self.token = token
         self.baseURL = baseURL
         self.session = session
@@ -60,15 +60,39 @@ public final class WebexAPI: WebexBackend {
         return page.items.map(\.model).sorted { $0.created < $1.created }
     }
 
-    public func sendMessage(to recipient: Recipient, text: String, parentId: String?) async throws -> Message {
-        var body = ["markdown": text]
+    public func sendMessage(to recipient: Recipient, text: String, parentId: String?, file: URL? = nil) async throws -> Message {
+        var body = text.isEmpty ? [:] : ["markdown": text]
         switch recipient {
         case .space(let id): body["roomId"] = id
         case .email(let email): body["toPersonEmail"] = email
         }
         body["parentId"] = parentId
+        if let file {
+            let upload = Upload()
+            defer { try? FileManager.default.removeItem(at: upload.body) }
+            try upload.write(file, fields: body)
+            var request = try makeRequest("POST", path: "messages")
+            request.setValue("multipart/form-data; boundary=\(upload.boundary)", forHTTPHeaderField: "Content-Type")
+            let (data, response) = try await session.upload(for: request, fromFile: upload.body)
+            _ = try checked(response, data: data)
+            return try JSONDecoder().decode(MessageDTO.self, from: data).model
+        }
         let dto: MessageDTO = try await request("POST", path: "messages", body: body)
         return dto.model
+    }
+
+    public func download(_ url: URL) async throws -> Download {
+        guard url.scheme == "https", url.host == baseURL.host, url.port == baseURL.port,
+              url.path.hasPrefix("/v1/contents/") else {
+            throw WebexError.invalidInput("Invalid Webex attachment address.")
+        }
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (file, response) = try await session.download(for: request)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let data = try Data(contentsOf: file, options: .mappedIfSafe)
+        let http = try checked(response, data: data)
+        return Download(name: http.suggestedFilename ?? "Attachment", data: data)
     }
 
     public func editMessage(id: String, roomId: String, text: String) async throws -> Message {
@@ -200,6 +224,10 @@ public final class WebexAPI: WebexBackend {
     @discardableResult
     private func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let (data, response) = try await session.data(for: request)
+        return (data, try checked(response, data: data))
+    }
+
+    private func checked(_ response: URLResponse, data: Data) throws -> HTTPURLResponse {
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         if http.statusCode == 401 { throw WebexError.unauthorized }
         guard (200..<300).contains(http.statusCode) else {
@@ -207,7 +235,7 @@ public final class WebexAPI: WebexBackend {
             let reason = (try? JSONDecoder().decode(Failure.self, from: data))?.message
             throw WebexError.httpStatus(http.statusCode, reason ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode))
         }
-        return (data, http)
+        return http
     }
 }
 
@@ -271,6 +299,7 @@ private struct MessageDTO: Decodable {
     let personEmail: String?
     let text: String?
     let markdown: String?
+    let files: [URL]?
     let created: String?
     let updated: String?
 
@@ -284,7 +313,8 @@ private struct MessageDTO: Decodable {
             personId: personId ?? email,
             personName: name,
             personEmail: email,
-            text: text ?? markdown ?? "",
+            text: markdown ?? text ?? "",
+            files: files ?? [],
             created: WebexDate.parse(created) ?? .now,
             updated: WebexDate.parse(updated)
         )

@@ -152,7 +152,12 @@ public actor DemoBackend: WebexBackend {
         return Array(history[..<end].suffix(max))
     }
 
-    public func sendMessage(to recipient: Recipient, text: String, parentId: String?) -> Message {
+    public func download(_ url: URL) throws -> Download {
+        guard url.isFileURL else { throw WebexError.invalidInput("This file is unavailable.") }
+        return try Download(name: url.lastPathComponent, data: Data(contentsOf: url, options: .mappedIfSafe))
+    }
+
+    public func sendMessage(to recipient: Recipient, text: String, parentId: String?, file: URL? = nil) -> Message {
         let roomId = switch recipient {
         case .space(let id): id
         case .email(let email): directSpace(email)
@@ -164,7 +169,8 @@ public actor DemoBackend: WebexBackend {
             personId: currentUser.id,
             personName: currentUser.displayName,
             personEmail: currentUser.email,
-            text: text
+            text: text,
+            files: file.map { [$0] } ?? []
         )
         append(msg)
         return msg

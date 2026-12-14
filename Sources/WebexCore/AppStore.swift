@@ -56,6 +56,7 @@ public final class AppStore {
     public var replyingTo: Message?
     public private(set) var editingMessage: Message?
     public var editText = ""
+    public var attachments: [String: URL] = [:]
     public private(set) var sending = Set<String>()
     public private(set) var loading = Set<String>()
     private var hasEarlier = Set<String>()
@@ -347,10 +348,15 @@ public final class AppStore {
         replyingTo = nil
     }
 
+    public func download(_ url: URL) async -> Download? {
+        await perform { try await $0.download(url) }
+    }
+
     public func submitComposer() async {
         guard let roomId = selectedSpaceId, !sending.contains(roomId) else { return }
         let text = editingMessage == nil ? drafts[roomId] ?? "" : editText
-        guard !text.trimmed.isEmpty else { return }
+        let file = editingMessage == nil ? attachments[roomId] : nil
+        guard !text.trimmed.isEmpty || file != nil else { return }
         let session = cache
         sending.insert(roomId)
         defer { if session === cache { sending.remove(roomId) } }
@@ -365,10 +371,11 @@ public final class AppStore {
         let reply = replyingTo
         let parent = reply?.parentId ?? reply?.id
         guard let sent = await perform({
-            try await $0.sendMessage(to: .space(roomId), text: text.trimmed, parentId: parent)
+            try await $0.sendMessage(to: .space(roomId), text: text.trimmed, parentId: parent, file: file)
         }) else { return }
         appendMessage(sent)
         if drafts[roomId] == text { updateDraft("", for: roomId) }
+        if file != nil && attachments[roomId] == file { attachments[roomId] = nil }
         if replyingTo == reply { replyingTo = nil }
     }
 
@@ -411,7 +418,7 @@ public final class AppStore {
     public func sendDirect(to email: String, text: String) async -> Bool {
         let email = email.trimmed
         guard email.isEmail, !text.trimmed.isEmpty,
-              let message = await perform({ try await $0.sendMessage(to: .email(email), text: text.trimmed, parentId: nil) })
+              let message = await perform({ try await $0.sendMessage(to: .email(email), text: text.trimmed, parentId: nil, file: nil) })
         else { return false }
 
         let session = cache
@@ -578,6 +585,7 @@ public final class AppStore {
         editingMessage = nil
         replyingTo = nil
         messagesBySpace = [:]
+        attachments = [:]
         loading = []
         sending = []
         loaded = []
