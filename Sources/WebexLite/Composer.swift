@@ -30,7 +30,7 @@ struct Composer: View {
                     Image(systemName: editing ? "pencil" : "arrowshape.turn.up.left")
                     Text(editing ? "Editing message" : "\(message.personName) · \(message.text)").lineLimit(1)
                     Spacer()
-                    IconButton("Cancel", "xmark", size: 21) { store.beginEditing(nil) }
+                    IconButton("Cancel", "xmark", size: 21, action: cancel)
                 }
                 .foregroundStyle(.secondary)
                 .padding(.leading, 7)
@@ -52,7 +52,7 @@ struct Composer: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 7)
                     .focused($focused)
-                    .onExitCommand { store.beginEditing(nil) }
+                    .onExitCommand(perform: cancel)
                     .onSubmit {
                         if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
                             insert("", "\n")
@@ -144,5 +144,9 @@ struct Composer: View {
     private func send() {
         guard canSend else { return }
         Task { if space.id == store.selectedSpaceId { await store.submitComposer() } }
+    }
+
+    private func cancel() {
+        if editing { store.beginEditing(nil) } else { store.replyingTo = nil }
     }
 }

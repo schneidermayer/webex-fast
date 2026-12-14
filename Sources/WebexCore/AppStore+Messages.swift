@@ -85,16 +85,25 @@ extension AppStore {
         return page.last
     }
 
+    public var replyingTo: Message? {
+        get { selectedSpaceId.flatMap { replies[$0] } }
+        set {
+            guard let id = selectedSpaceId, newValue == nil || newValue?.roomId == id else { return }
+            beginEditing(nil)
+            replies[id] = newValue
+            if let text = drafts[id] { cache.saveDraft(roomId: id, text: text, replyId: newValue?.id) }
+        }
+    }
+
     public func updateDraft(_ text: String, for roomId: String) {
-        guard drafts[roomId] != text else { return }
+        guard (drafts[roomId] ?? "") != text else { return }
         drafts[roomId] = text.isEmpty ? nil : text
-        cache.saveDraft(roomId: roomId, text: text)
+        cache.saveDraft(roomId: roomId, text: text, replyId: replies[roomId]?.id)
     }
 
     public func beginEditing(_ message: Message?) {
         editingMessage = message
         editText = message?.text ?? ""
-        replyingTo = nil
     }
 
     public func download(_ url: URL) async -> Download? {
@@ -124,9 +133,11 @@ extension AppStore {
         }) else { return }
         if selectedSpaceId == roomId { history = nil }
         appendMessage(sent)
-        if drafts[roomId] == text { updateDraft("", for: roomId) }
+        if (drafts[roomId] ?? "") == text && replies[roomId] == reply {
+            replies[roomId] = nil
+            updateDraft("", for: roomId)
+        }
         if file != nil && attachments[roomId] == file { attachments[roomId] = nil }
-        if replyingTo == reply { replyingTo = nil }
     }
 
     @discardableResult
@@ -139,6 +150,7 @@ extension AppStore {
         }
         if let index = history?.messages.firstIndex(where: { $0.id == message.id }) { history?.messages[index] = updated }
         if let index = searchResults.firstIndex(where: { $0.id == message.id }) { searchResults[index] = updated }
+        if replies[message.roomId]?.id == message.id { replies[message.roomId] = updated }
         cache.saveMessages([updated])
         return true
     }
@@ -154,7 +166,10 @@ extension AppStore {
         if history?.anchor == id { history = nil }
         history?.messages.removeAll { $0.id == id }
         searchResults.removeAll { $0.id == id }
-        if replyingTo?.id == id { replyingTo = nil }
+        if let reply = replies[roomId], reply.id == id || reply.parentId == id {
+            replies[roomId] = nil
+            if let text = drafts[roomId] { cache.saveDraft(roomId: roomId, text: text) }
+        }
         if editingMessage?.id == id { beginEditing(nil) }
         if roomId == selectedSpaceId { currentMessages.removeAll { $0.id == id } }
         if pinned.remove(id) != nil { cache.mark("pin", id: id, enabled: false) }

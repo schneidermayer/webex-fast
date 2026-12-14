@@ -86,12 +86,14 @@ public final class CacheStore: @unchecked Sendable {
             );
             CREATE TABLE IF NOT EXISTS drafts (
                 room_id TEXT PRIMARY KEY,
-                text TEXT NOT NULL
+                text TEXT NOT NULL,
+                reply_id TEXT
             );
             """)
         for (table, name, type) in [
             ("messages", "files", "TEXT"), ("meetings", "room_id", "TEXT"),
             ("spaces", "public_description", "TEXT"), ("spaces", "is_read_only", "INTEGER NOT NULL DEFAULT 0"),
+            ("drafts", "reply_id", "TEXT"),
         ] where sqlite3_table_column_metadata(db, nil, table, name, nil, nil, nil, nil, nil) != SQLITE_OK {
             try exec("ALTER TABLE \(table) ADD COLUMN \(name) \(type)")
         }
@@ -356,17 +358,25 @@ public final class CacheStore: @unchecked Sendable {
         }
     }
 
-    public func saveDraft(roomId: String, text: String) {
+    public func saveDraft(roomId: String, text: String, replyId: String? = nil) {
         if text.allSatisfy(\.isWhitespace) {
             executeBound("DELETE FROM drafts WHERE room_id = ?", roomId)
         } else {
-            executeBound("INSERT OR REPLACE INTO drafts (room_id, text) VALUES (?, ?)", roomId, text)
+            executeBound("INSERT OR REPLACE INTO drafts (room_id, text, reply_id) VALUES (?, ?, ?)", roomId, text, replyId)
         }
     }
 
     public func loadDrafts() -> [String: String] {
         let drafts = rows("SELECT room_id, text FROM drafts") { (colText($0, 0), colText($0, 1)) }
         return Dictionary(uniqueKeysWithValues: drafts)
+    }
+
+    func draftReplies() -> [String: Message] {
+        let sql = """
+            SELECT \(Self.messageColumns) FROM drafts d
+            JOIN messages m ON m.id = d.reply_id AND m.room_id = d.room_id
+            """
+        return Dictionary(uniqueKeysWithValues: rows(sql, read: readMessage).map { ($0.roomId, $0) })
     }
 
     private func rows<T>(_ sql: String, bind: (OpaquePointer) -> Void = { _ in }, read: (OpaquePointer) -> T) -> [T] {
@@ -404,7 +414,7 @@ public final class CacheStore: @unchecked Sendable {
         }
     }
 
-    private func executeBound(_ sql: String, _ values: String...) {
+    private func executeBound(_ sql: String, _ values: String?...) {
         lock.withLock {
             guard let stmt = prepare(sql) else { return }
             defer { sqlite3_finalize(stmt) }

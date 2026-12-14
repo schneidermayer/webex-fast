@@ -548,6 +548,33 @@ struct WebexCoreTests {
     }
 
     @MainActor
+    @Test func threadDraftSurvivesNavigationEditingAndReopening() async throws {
+        let cache = try CacheStore()
+        let store = AppStore(cache: cache)
+        await store.bootstrap(forceDemo: true)
+        let room = try #require(store.selectedSpace)
+        let root = try #require(store.currentMessages.first)
+        let other = try #require(store.spaces.first { $0.id != room.id })
+        store.updateDraft("In the thread", for: room.id)
+        store.replyingTo = root
+        store.beginEditing(store.currentMessages.last)
+        store.beginEditing(nil)
+        #expect(store.replyingTo == root)
+        await store.selectSpace(other)
+        #expect(store.replyingTo == nil)
+        await store.selectSpace(room)
+        #expect(store.replyingTo == root)
+
+        let reopened = AppStore(cache: cache)
+        await reopened.bootstrap(forceDemo: true)
+        #expect(reopened.replyingTo?.id == root.id)
+        await reopened.submitComposer()
+        #expect(reopened.currentMessages.last?.parentId == root.id)
+        #expect(reopened.replyingTo == nil)
+        #expect(cache.loadDrafts().isEmpty)
+    }
+
+    @MainActor
     @Test func editingPreservesDraftAndFailuresKeepText() async throws {
         let store = AppStore()
         await store.bootstrap(forceDemo: true)

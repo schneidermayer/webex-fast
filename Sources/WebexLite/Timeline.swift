@@ -113,7 +113,6 @@ struct Timeline: View {
                 if !space.isReadOnly {
                     Button("Reply to thread", systemImage: "arrowshape.turn.up.left") {
                         collapsed.remove(thread.id)
-                        store.beginEditing(nil)
                         store.replyingTo = thread.root
                     }
                 }
@@ -207,7 +206,6 @@ private struct MessageRow: View {
     }
 
     private func reply() {
-        store.beginEditing(nil)
         store.replyingTo = message
     }
 }

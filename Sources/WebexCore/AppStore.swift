@@ -26,7 +26,7 @@ public final class AppStore {
 
     public internal(set) var currentMessages: [Message] = []
     public internal(set) var drafts: [String: String] = [:]
-    public var replyingTo: Message?
+    var replies: [String: Message] = [:]
     public internal(set) var editingMessage: Message?
     public var editText = ""
     public var attachments: [String: URL] = [:]
@@ -176,6 +176,7 @@ public final class AppStore {
         meetings = cache.loadMeetings()
         recentCalls = cache.recentCalls()
         drafts = cache.loadDrafts()
+        replies = drafts.isEmpty ? [:] : cache.draftReplies()
         favorites = cache.marks("favorite")
         muted = cache.marks("mute")
         pinned = cache.marks("pin")
