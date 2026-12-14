@@ -34,6 +34,9 @@ public final class AppStore {
     private var hasEarlier = Set<String>()
     private var loaded = Set<String>()
     private static let pageSize = 100
+    public private(set) var favorites = Set<String>()
+    public private(set) var muted = Set<String>()
+    public private(set) var pinned = Set<String>()
     public var meetings: [Meeting] = []
     public var activeCall: CallSession?
     public var incomingCall: CallSession?
@@ -75,6 +78,25 @@ public final class AppStore {
         case .channels: spaces.filter { $0.kind == .channel }
         case .meetings: []
         }
+    }
+
+    public func favorite(_ roomId: String) {
+        favorites.formSymmetricDifference([roomId])
+        cache.mark("favorite", id: roomId, enabled: favorites.contains(roomId))
+    }
+
+    public func mute(_ roomId: String) {
+        muted.formSymmetricDifference([roomId])
+        cache.mark("mute", id: roomId, enabled: muted.contains(roomId))
+    }
+
+    public func pin(_ message: Message) {
+        pinned.formSymmetricDifference([message.id])
+        cache.mark("pin", id: message.id, enabled: pinned.contains(message.id))
+    }
+
+    public func pins(in roomId: String) -> [Message] {
+        cache.pinnedMessages(roomId: roomId)
     }
 
     public func bootstrap(forceDemo: Bool = false) async {
@@ -476,6 +498,9 @@ public final class AppStore {
         spaces = cache.loadSpaces()
         meetings = cache.loadMeetings()
         drafts = cache.loadDrafts()
+        favorites = cache.marks("favorite")
+        muted = cache.marks("mute")
+        pinned = cache.marks("pin")
         selectedSpaceId = spaces.first?.id
         if let id = selectedSpaceId {
             messagesBySpace[id] = cache.loadMessages(roomId: id)
@@ -506,6 +531,7 @@ public final class AppStore {
             if replyingTo?.id == id { replyingTo = nil }
             if editingMessage?.id == id { beginEditing(nil) }
             messagesBySpace[roomId]?.removeAll { $0.id == id }
+            if pinned.remove(id) != nil { cache.mark("pin", id: id, enabled: false) }
             cache.deleteMessage(id: id)
         case .activity(let room, let deleted):
             guard let space = spaces.first(where: { $0.id == room || $0.id.webexResourceId == room }) else {

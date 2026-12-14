@@ -71,6 +71,11 @@ public final class CacheStore: @unchecked Sendable {
                 meeting_number TEXT,
                 state TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS marks (
+                kind TEXT NOT NULL,
+                id TEXT NOT NULL,
+                PRIMARY KEY (kind, id)
+            );
             CREATE TABLE IF NOT EXISTS drafts (
                 room_id TEXT PRIMARY KEY,
                 text TEXT NOT NULL
@@ -186,6 +191,24 @@ public final class CacheStore: @unchecked Sendable {
             }
             sqlite3_bind_int64(stmt, 4, Int64(limit))
         }, read: readMessage).reversed()
+    }
+
+    func marks(_ kind: String) -> Set<String> {
+        Set(rows("SELECT id FROM marks WHERE kind = ?", bind: { bind($0, 1, kind) }) { colText($0, 0) })
+    }
+
+    func mark(_ kind: String, id: String, enabled: Bool) {
+        let sql = enabled ? "INSERT OR IGNORE INTO marks VALUES (?, ?)" : "DELETE FROM marks WHERE kind = ? AND id = ?"
+        executeBound(sql, kind, id)
+    }
+
+    func pinnedMessages(roomId: String) -> [Message] {
+        let sql = """
+            SELECT id, room_id, parent_id, person_id, person_name, person_email, text, created, updated
+            FROM messages WHERE room_id = ? AND id IN (SELECT id FROM marks WHERE kind = 'pin')
+            ORDER BY created DESC
+            """
+        return rows(sql, bind: { bind($0, 1, roomId) }, read: readMessage)
     }
 
     public func deleteMessage(id: String) {

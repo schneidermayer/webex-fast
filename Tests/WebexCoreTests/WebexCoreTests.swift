@@ -223,6 +223,29 @@ struct WebexCoreTests {
         #expect(store.searchResults.isEmpty)
     }
 
+    @MainActor
+    @Test func localMarksAreScopedToTheCache() async throws {
+        let cache = try CacheStore()
+        let store = AppStore(cache: cache)
+        await store.bootstrap(forceDemo: true)
+        let message = try #require(store.currentMessages.first { $0.personId == store.me.id })
+        store.favorite(message.roomId)
+        store.mute(message.roomId)
+        store.pin(message)
+        #expect(store.pins(in: message.roomId).map(\.id) == [message.id])
+        #expect(store.pins(in: "other").isEmpty)
+        let reopened = AppStore(cache: cache)
+        await reopened.bootstrap(forceDemo: true)
+        #expect(reopened.favorites.contains(message.roomId))
+        #expect(reopened.muted.contains(message.roomId))
+        #expect(reopened.pinned.contains(message.id))
+        await reopened.deleteMessage(message)
+        #expect(reopened.pinned.isEmpty)
+        await reopened.switchToDemo()
+        #expect(reopened.favorites.isEmpty)
+        #expect(reopened.muted.isEmpty)
+    }
+
     @Test func mercuryUsesOnlyActivityReferences() throws {
         let data = Data("""
             {"id":"event","data":{"eventType":"conversation.activity","activity":{
