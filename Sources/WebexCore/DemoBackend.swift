@@ -235,6 +235,14 @@ public actor DemoBackend: WebexBackend {
         return meeting
     }
 
+    public func updateMeeting(_ meeting: Meeting) throws -> Meeting {
+        guard let index = meetings.firstIndex(where: { $0.id == meeting.id }) else {
+            throw WebexError.invalidInput("Meeting not found.")
+        }
+        meetings[index] = meeting
+        return meeting
+    }
+
     public func deleteMeeting(id: String) async throws {
         meetings.removeAll { $0.id == id }
     }
@@ -248,6 +256,13 @@ public actor DemoBackend: WebexBackend {
         let people = meeting.roomId.map { members(roomId: $0) } ?? teammates
         return CallSession(title: meeting.title, spaceId: meeting.roomId, meetingId: meeting.id, kind: .meeting,
                            participants: participants(people, video: video), isVideoOn: video)
+    }
+
+    public func joinMeeting(number: String, password: String) throws -> CallSession {
+        guard let meeting = meetings.first(where: { $0.meetingNumber?.filter(\.isNumber) == number }) else {
+            throw WebexError.invalidInput("Enter a scheduled demo meeting number.")
+        }
+        return joinMeeting(meeting, video: true)
     }
 
     private func participants(_ people: [Person], video: Bool) -> [CallParticipant] {

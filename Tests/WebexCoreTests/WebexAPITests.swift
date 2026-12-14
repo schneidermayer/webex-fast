@@ -27,7 +27,7 @@ private final class Fixture: URLProtocol {
         case ("GET", "/v1/people") where ["displayName=Elena&max=20", "email=elena@example.org&max=20"].contains(url.query):
             json = """
                 {"items":[{"id":"p2","displayName":"Elena","emails":["elena@example.org"],
-                "status":"doNotDisturb","avatar":"https://avatar.example.org/elena.png"}]}
+                "status":"DoNotDisturb","avatar":"https://avatar.example.org/elena.png"}]}
                 """
         case ("GET", "/v1/people/me") where scope == "rejected":
             status = 401
@@ -78,8 +78,25 @@ private final class Fixture: URLProtocol {
                 status = 400
                 json = #"{"message":"Unexpected meeting"}"#
             }
-        case ("GET", "/v1/meetings/no-link"):
-            json = #"{"id":"no-link","webLink":"https://example.org/meeting"}"#
+        case ("PATCH", "/v1/meetings/invite"):
+            let body = try? JSONDecoder().decode([String: String].self, from: bodyData)
+            if request.value(forHTTPHeaderField: "Content-Type") == "application/json-patch+json",
+               body == ["title": "New title", "start": "2026-12-14T10:00:00Z", "end": "2026-12-14T10:30:00Z"] {
+                json = #"{"id":"invite","title":"New title","start":"2026-12-14T10:00:00Z","end":"2026-12-14T10:30:00Z","state":"active"}"#
+            } else {
+                status = 400
+                json = "{}"
+            }
+        case ("POST", "/v1/meetings/join"):
+            let body = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]
+            if body?["meetingNumber"] as? String == "123456789", body?["password"] as? String == "secret",
+               body?["joinDirectly"] as? Bool == false {
+                json = #"{"joinLink":"https://example.webex.com/meeting?join=temporary"}"#
+            } else if body?["meetingId"] as? String == "invite" {
+                json = #"{"startLink":"https://example.webex.com/start","joinLink":"https://example.webex.com/join"}"#
+            } else {
+                json = #"{"joinLink":"https://example.org/meeting"}"#
+            }
         case ("GET", "/v1/meetings") where scope == "messages":
             status = 403
             json = #"{"message":"Meeting scope missing"}"#
@@ -228,18 +245,44 @@ struct WebexAPITests {
         let call = try await api.startCall(space: room, video: false)
         #expect(call.kind == .audio)
         #expect(call.spaceId == room.id)
+        #expect(call.meetingId == nil)
         #expect(call.webLink?.absoluteString == "https://demo.webex.com/meet/room")
         let start = try Date("2026-12-14T10:00:00Z", strategy: .iso8601)
         let plan = MeetingPlan(title: "Review", start: start, durationMinutes: 30, invitees: ["elena@example.org"])
         let meeting = try await api.createMeeting(plan)
         #expect(meeting.id == "invite")
         #expect(meeting.end == plan.end)
+        let host = try await api.joinMeeting(meeting, video: true)
+        #expect(host.webLink?.path == "/start")
+        var changes = meeting
+        changes.title = "New title"
+        let updated = try await api.updateMeeting(changes)
+        #expect(updated.title == "New title")
+        #expect(updated.state == .scheduled)
         let linked = try await api.createMeeting(MeetingPlan(title: "Space meeting", start: start, durationMinutes: 30, roomId: "r2"))
         let cache = try CacheStore()
         cache.saveMeetings([linked])
         #expect(cache.loadMeetings().first?.roomId == "r2")
         let missing = Meeting(id: "no-link", title: "No link", start: start, end: plan.end, hostName: "Host")
         await #expect(throws: WebexError.self) { try await api.joinMeeting(missing, video: true) }
+    }
+
+    @MainActor
+    @Test func joinByNumberDoesNotPersistTheJoinToken() async throws {
+        let cache = try CacheStore()
+        let store = AppStore(backend: api, cache: cache)
+        await store.joinMeeting(number: "123 456-789", password: "secret")
+        let call = try #require(store.activeCall)
+        #expect(call.webLink?.host == "example.webex.com")
+        store.endCall()
+        let record = try #require(cache.recentCalls().first)
+        let data = try JSONEncoder().encode(record)
+        let saved = String(decoding: data, as: UTF8.self)
+        #expect(!saved.contains("temporary"))
+        #expect(!saved.contains("secret"))
+        await store.joinMeeting(number: "000")
+        #expect(store.activeCall == nil)
+        #expect(store.errorBanner?.contains("valid Webex join link") == true)
     }
 
     @Test func attachmentTransferAndCache() async throws {

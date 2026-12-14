@@ -331,6 +331,20 @@ struct WebexCoreTests {
     }
 
     @MainActor
+    @Test func rescheduleAndJoinDemoMeeting() async throws {
+        let store = AppStore()
+        await store.bootstrap(forceDemo: true)
+        let original = try #require(store.meetings.last)
+        let plan = MeetingPlan(title: "Earlier", start: .now.addingTimeInterval(1200), durationMinutes: 45)
+        #expect(await store.reschedule(original, to: plan))
+        let updated = try #require(store.meetings.first { $0.id == original.id })
+        #expect(updated.start == plan.start)
+        #expect(updated.roomId == original.roomId)
+        await store.joinMeeting(number: original.meetingNumber ?? "")
+        #expect(store.activeCall?.title == plan.title)
+    }
+
+    @MainActor
     @Test func navigationAndFiltering() async throws {
         let store = AppStore()
         await store.bootstrap(forceDemo: true)

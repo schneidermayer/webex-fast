@@ -25,9 +25,11 @@ public protocol WebexBackend: Sendable {
     func deleteMessage(id: String, roomId: String) async throws
     func listMeetings() async throws -> [Meeting]
     func createMeeting(_ plan: MeetingPlan) async throws -> Meeting
+    func updateMeeting(_ meeting: Meeting) async throws -> Meeting
     func deleteMeeting(id: String) async throws
     func startCall(space: Space, video: Bool) async throws -> CallSession
     func joinMeeting(_ meeting: Meeting, video: Bool) async throws -> CallSession
+    func joinMeeting(number: String, password: String) async throws -> CallSession
     func events() -> AsyncStream<WebexEvent>
 }
 

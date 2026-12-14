@@ -54,7 +54,11 @@ struct CallWebView: NSViewRepresentable {
                     MainActor.assumeIsolated { media.camera = view.cameraCaptureState }
                 },
             ]
-            view.load(URLRequest(url: url))
+            let hasLaunchMode = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains {
+                $0.name == "launchApp"
+            } == true
+            let link = hasLaunchMode ? url : url.appending(queryItems: [URLQueryItem(name: "launchApp", value: "true")])
+            view.load(URLRequest(url: link))
         } else {
             // WebKit exposes media devices only in secure contexts.
             view.loadHTMLString(loopbackPage, baseURL: URL(string: "https://demo.invalid"))

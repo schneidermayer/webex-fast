@@ -122,7 +122,9 @@ struct SearchPanel: View {
         switch hit {
         case .space(let space): Task { await store.selectSpace(space) }
         case .message(let message): Task { await store.reveal(message) }
-        case .meeting: Task { await store.navigate(.meetings) }
+        case .meeting(let meeting):
+            panels.meetingTarget = meeting
+            Task { await store.navigate(.meetings) }
         case .email(let email): panels.sheet = .space(.direct, email: email)
         }
     }

@@ -8,6 +8,7 @@ struct MeetingsView: View {
     @State private var date = Date.now
     @State private var list = true
     @State private var deleting: Meeting?
+    @State private var highlighted: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -18,7 +19,7 @@ struct MeetingsView: View {
                     Task {
                         if let space { await store.startCall(in: space, video: true) }
                         else {
-                            let plan = MeetingPlan(title: "Instant meeting", start: .now.addingTimeInterval(10), durationMinutes: 30)
+                            let plan = MeetingPlan(title: "Instant meeting", start: .now.addingTimeInterval(60), durationMinutes: 30)
                             await store.createMeeting(plan, joinImmediately: true)
                         }
                     }
@@ -52,20 +53,37 @@ struct MeetingsView: View {
                     ContentUnavailableView("No meetings", systemImage: "calendar")
                 } else {
                     let days = Dictionary(grouping: visible) { Calendar.current.startOfDay(for: $0.start) }
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(days.keys.sorted(), id: \.self) { day in
-                                Text(day.formatted(.dateTime.weekday(.wide).month(.wide).day()))
-                                    .font(.headline).padding(.vertical, 12)
-                                ForEach(days[day] ?? []) { meeting in
-                                    Divider()
-                                    row(meeting, now: context.date)
+                    ScrollViewReader { reader in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 0) {
+                                ForEach(days.keys.sorted(), id: \.self) { day in
+                                    Text(day.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+                                        .font(.headline).padding(.vertical, 12)
+                                    ForEach(days[day] ?? []) { meeting in
+                                        Divider()
+                                        row(meeting, now: context.date)
+                                            .background(.blue.opacity(highlighted == meeting.id ? 0.15 : 0))
+                                            .id(meeting.id)
+                                    }
                                 }
                             }
+                        }
+                        .task(id: highlighted) {
+                            guard let highlighted else { return }
+                            reader.scrollTo(highlighted, anchor: .center)
+                            try? await Task.sleep(for: .seconds(2))
+                            if !Task.isCancelled { self.highlighted = nil }
                         }
                     }
                 }
             }
+        }
+        .onChange(of: panels.meetingTarget, initial: true) { _, target in
+            guard space == nil, let target else { return }
+            date = target.start
+            list = false
+            highlighted = target.id
+            panels.meetingTarget = nil
         }
         .padding(22)
         .alert("Delete meeting?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
@@ -108,6 +126,9 @@ struct MeetingsView: View {
                 if let room = store.spaces.first(where: { $0.id == meeting.roomId }) {
                     Button("Message \(room.title)") { Task { await store.selectSpace(room) } }
                 }
+                if !ended && !live {
+                    Button("Edit meeting…") { panels.sheet = .schedule(meeting.roomId, editing: meeting) }
+                }
                 Button("Delete meeting…", role: .destructive) { deleting = meeting }
             } label: { Image(systemName: "ellipsis").frame(width: 24) }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
@@ -119,6 +140,7 @@ struct MeetingsView: View {
 struct NewMeetingSheet: View {
     let store: AppStore
     let roomId: String?
+    let editing: Meeting?
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
     @State private var start = Date.now.addingTimeInterval(900)
@@ -133,30 +155,36 @@ struct NewMeetingSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
-            Text("Schedule a meeting").font(.title2.bold())
+            Text(editing == nil ? "Schedule a meeting" : "Edit meeting").font(.title2.bold())
             TextField("Meeting title", text: $title)
             if let room = store.spaces.first(where: { $0.id == roomId }) {
                 Label(room.kind == .direct ? "Invite \(room.title)" : "Invite everyone in \(room.title)", systemImage: "person.2")
-                    .onAppear { title = room.title }
-            } else {
+            } else if editing == nil {
                 TextField("Invitees’ email addresses (optional)", text: $invitees)
             }
             DatePicker("Start", selection: $start).disabled(joinNow)
             Picker("Duration", selection: $duration) {
-                ForEach([15, 30, 45, 60, 90], id: \.self) { Text("\($0) min") }
+                ForEach(Set([15, 30, 45, 60, 90, duration]).sorted(), id: \.self) { Text("\($0) min") }
             }
             .pickerStyle(.segmented)
-            Toggle("Start and join now", isOn: $joinNow).disabled(!store.canStartCall)
+            if editing == nil {
+                Toggle("Start and join now", isOn: $joinNow).disabled(!store.canStartCall)
+            }
             if let error = store.errorBanner { Text(error).foregroundStyle(.red) }
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(joinNow ? "Start" : "Schedule") {
+                Button(editing != nil ? "Save" : joinNow ? "Start" : "Schedule") {
                     saving = true
                     Task {
-                        let plan = MeetingPlan(title: title, start: joinNow ? .now.addingTimeInterval(10) : start,
+                        let plan = MeetingPlan(title: title, start: joinNow ? .now.addingTimeInterval(60) : start,
                                                durationMinutes: duration, roomId: roomId, invitees: emails)
-                        if await store.createMeeting(plan, joinImmediately: joinNow) { dismiss() }
+                        let saved = if let editing {
+                            await store.reschedule(editing, to: plan)
+                        } else {
+                            await store.createMeeting(plan, joinImmediately: joinNow)
+                        }
+                        if saved { dismiss() }
                         saving = false
                     }
                 }
@@ -168,6 +196,15 @@ struct NewMeetingSheet: View {
         .disabled(saving)
         .padding(24)
         .frame(width: 460)
+        .onAppear {
+            if let editing {
+                title = editing.title
+                start = editing.start
+                duration = Int(editing.end.timeIntervalSince(editing.start) / 60)
+            } else {
+                title = store.spaces.first { $0.id == roomId }?.title ?? ""
+            }
+        }
     }
 }
 
@@ -175,29 +212,43 @@ struct JoinMeetingSheet: View {
     let store: AppStore
     @Environment(\.dismiss) private var dismiss
     @State private var input = ""
+    @State private var password = ""
+    @State private var attempted = false
 
     var body: some View {
         let url = URL(string: input.trimmed)
-        let number = input.filter { !$0.isWhitespace }
-        let meeting = store.meetings.first {
-            !number.isEmpty && $0.meetingNumber?.filter(\.isNumber) == number
-        }
+        let number = input.filter { !$0.isWhitespace && $0 != "-" }
+        let numeric = !number.isEmpty && number.allSatisfy(\.isNumber)
+        let meeting = numeric ? store.meetings.first { $0.meetingNumber?.filter(\.isNumber) == number } : nil
         VStack(alignment: .leading, spacing: 16) {
             Text("Join a meeting").font(.title2.bold())
-            TextField("Webex link or scheduled meeting number", text: $input).textFieldStyle(.roundedBorder)
-            if let meeting { Text(meeting.title).foregroundStyle(.secondary) }
+            TextField("Webex link or meeting number", text: $input)
+                .onChange(of: input) { password = ""; attempted = false }
+            if let meeting {
+                Text(meeting.title).foregroundStyle(.secondary)
+            } else if store.mode == .live && numeric {
+                SecureField("Meeting password (if required)", text: $password)
+            }
+            if attempted, let error = store.errorBanner { Text(error).foregroundStyle(.red) }
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Join") {
-                    if let meeting { Task { await store.joinMeeting(meeting, video: true) } }
-                    else if let url { store.joinLink(url) }
-                    dismiss()
+                    Task {
+                        attempted = true
+                        store.errorBanner = nil
+                        if let meeting { await store.joinMeeting(meeting, video: true) }
+                        else if numeric { await store.joinMeeting(number: number, password: password) }
+                        else if let url { store.joinLink(url) }
+                        if store.activeCall != nil { dismiss() }
+                    }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(!store.canStartCall || (meeting == nil && url?.isWebexMeeting != true))
+                .disabled(!store.canStartCall || (!numeric && url?.isWebexMeeting != true))
             }
         }
+        .disabled(store.startingCall)
+        .textFieldStyle(.roundedBorder)
         .padding(24).frame(width: 420)
     }
 }

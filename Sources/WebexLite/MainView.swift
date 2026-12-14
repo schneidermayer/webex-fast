@@ -44,7 +44,7 @@ struct MainView: View {
             case .shortcuts: ShortcutsSheet()
             case .space(let kind, let email, let teamId):
                 NewSpaceSheet(store: store, kind: kind, email: email, teamId: teamId)
-            case .schedule(let roomId): NewMeetingSheet(store: store, roomId: roomId)
+            case .schedule(let roomId, let editing): NewMeetingSheet(store: store, roomId: roomId, editing: editing)
             case .join: JoinMeetingSheet(store: store)
             }
         }

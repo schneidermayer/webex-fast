@@ -135,6 +135,15 @@ public final class WebexAPI: WebexBackend {
         return meeting
     }
 
+    public func updateMeeting(_ meeting: Meeting) async throws -> Meeting {
+        let dto: MeetingDTO = try await request("PATCH", path: "meetings/\(meeting.id)", body: [
+            "title": meeting.title, "start": meeting.start.ISO8601Format(), "end": meeting.end.ISO8601Format(),
+        ])
+        var updated = dto.model
+        updated.roomId = dto.roomId ?? meeting.roomId
+        return updated
+    }
+
     public func deleteMeeting(id: String) async throws {
         try await send(makeRequest("DELETE", path: "meetings/\(id)"))
     }
@@ -146,21 +155,35 @@ public final class WebexAPI: WebexBackend {
         var call = try await joinMeeting(dto.model, video: video)
         call.title = space.title
         call.spaceId = space.id
+        call.meetingId = nil
         call.kind = video ? .video : .audio
         return call
     }
 
     public func joinMeeting(_ meeting: Meeting, video: Bool) async throws -> CallSession {
-        var url = meeting.webLink
-        if url == nil {
-            let details: MeetingDTO = try await request("GET", path: "meetings/\(meeting.id)")
-            url = details.model.webLink
-        }
-        guard let url, url.isWebexMeeting else {
-            throw WebexError.invalidInput("This meeting has no valid Webex join link.")
-        }
+        let url: URL
+        if let link = meeting.webLink, link.isWebexMeeting { url = link }
+        else { url = try await joinURL(["meetingId": meeting.id]) }
         return CallSession(title: meeting.title, spaceId: meeting.roomId, meetingId: meeting.id,
                            kind: .meeting, webLink: url, isVideoOn: video)
+    }
+
+    public func joinMeeting(number: String, password: String) async throws -> CallSession {
+        var fields = ["meetingNumber": number]
+        if !password.isEmpty { fields["password"] = password }
+        let url = try await joinURL(fields)
+        return CallSession(title: "Webex meeting", kind: .meeting, webLink: url, isVideoOn: true)
+    }
+
+    private func joinURL(_ fields: [String: String]) async throws -> URL {
+        struct Links: Decodable { let startLink, joinLink: URL? }
+        var body: [String: Any] = fields
+        body["joinDirectly"] = false
+        let links: Links = try await request("POST", path: "meetings/join", body: body)
+        guard let url = links.startLink ?? links.joinLink, url.isWebexMeeting else {
+            throw WebexError.invalidInput("This meeting has no valid Webex join link.")
+        }
+        return url
     }
 
     public func events() -> AsyncStream<WebexEvent> {
@@ -202,7 +225,7 @@ public final class WebexAPI: WebexBackend {
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         if let body {
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue(method == "PATCH" ? "application/json-patch+json" : "application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
         return req
@@ -267,11 +290,17 @@ private struct PersonDTO: Decodable {
     let avatar: String?
 
     var model: Person {
-        Person(
+        let availability: PresenceStatus = switch status {
+        case "DoNotDisturb": .doNotDisturb
+        case "OutOfOffice": .outOfOffice
+        case "inactive": .away
+        default: status.flatMap(PresenceStatus.init(rawValue:)) ?? .unknown
+        }
+        return Person(
             id: id,
             displayName: displayName ?? emails?.first ?? "Unknown",
             email: emails?.first ?? "",
-            status: status.flatMap(PresenceStatus.init(rawValue:)) ?? .unknown,
+            status: availability,
             avatar: avatar.flatMap(URL.init(string:))
         )
     }
@@ -355,7 +384,12 @@ private struct MeetingDTO: Decodable {
     let state: String?
 
     var model: Meeting {
-        Meeting(
+        let status: MeetingState = switch state {
+        case "lobby", "inProgress": .inProgress
+        case "ended", "expired", "missed": .ended
+        default: .scheduled
+        }
+        return Meeting(
             id: id,
             title: title ?? "Webex Meeting",
             start: WebexDate.parse(start) ?? .now,
@@ -365,7 +399,7 @@ private struct MeetingDTO: Decodable {
             sipAddress: sipAddress,
             meetingNumber: meetingNumber,
             roomId: roomId,
-            state: state == "active" ? .inProgress : state.flatMap(MeetingState.init(rawValue:)) ?? .scheduled
+            state: status
         )
     }
 }

@@ -6,13 +6,14 @@ import WebexCore
 final class Panels {
     enum Sheet: Identifiable, Hashable {
         case account, shortcuts, space(SpaceKind, email: String = "", teamId: String? = nil)
-        case schedule(String?), join
+        case schedule(String?, editing: Meeting? = nil), join
         var id: Self { self }
     }
 
     var sheet: Sheet?
     var searching = false
     var searchRoom: String?
+    var meetingTarget: Meeting?
 
     func search(in room: String? = nil) {
         searchRoom = room
