@@ -20,7 +20,7 @@ struct CallMiniBar: View {
                 Image(systemName: call.isVideoOn ? "video.fill" : "video.slash.fill")
             }
             Button("Expand") { store.isCallMinimized = false }
-            Button("Leave", role: .destructive) { Task { await store.endCall() } }
+            Button("Leave", role: .destructive) { store.endCall() }
         }
         .buttonStyle(.bordered)
         .padding(.horizontal, 14)
@@ -149,7 +149,7 @@ struct CallStageView: View {
             ) { store.toggleHandRaise() }
 
             Button(role: .destructive) {
-                Task { await store.endCall() }
+                store.endCall()
             } label: {
                 Label("Leave", systemImage: "phone.down.fill")
                     .padding(.horizontal, 14)

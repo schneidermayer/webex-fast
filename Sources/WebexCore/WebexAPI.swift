@@ -111,14 +111,16 @@ public final class WebexAPI: WebexBackend {
         try await list(MeetingDTO.self, path: "meetings").map(\.model).sorted { $0.start < $1.start }
     }
 
-    public func createMeeting(title: String, start: Date, durationMinutes: Int) async throws -> Meeting {
-        let end = start.addingTimeInterval(TimeInterval(durationMinutes * 60))
-        let dto: MeetingDTO = try await request("POST", path: "meetings", body: [
-            "title": title,
-            "start": start.ISO8601Format(),
-            "end": end.ISO8601Format(),
-        ])
-        return dto.model
+    public func createMeeting(_ plan: MeetingPlan) async throws -> Meeting {
+        var body: [String: Any] = [
+            "title": plan.title, "start": plan.start.ISO8601Format(), "end": plan.end.ISO8601Format(),
+        ]
+        body["roomId"] = plan.roomId
+        if !plan.invitees.isEmpty { body["invitees"] = plan.invitees.map { ["email": $0] } }
+        let dto: MeetingDTO = try await request("POST", path: "meetings", body: body)
+        var meeting = dto.model
+        meeting.roomId = plan.roomId
+        return meeting
     }
 
     public func deleteMeeting(id: String) async throws {
@@ -126,8 +128,10 @@ public final class WebexAPI: WebexBackend {
     }
 
     public func startCall(space: Space, video: Bool) async throws -> CallSession {
-        let meeting = try await createMeeting(title: space.title, start: .now, durationMinutes: 60)
-        var call = try await joinMeeting(meeting, video: video)
+        let dto: MeetingDTO = try await request("POST", path: "meetings", body: [
+            "roomId": space.id, "adhoc": true, "title": space.title,
+        ])
+        var call = try await joinMeeting(dto.model, video: video)
         call.title = space.title
         call.spaceId = space.id
         call.kind = video ? .video : .audio
@@ -135,14 +139,16 @@ public final class WebexAPI: WebexBackend {
     }
 
     public func joinMeeting(_ meeting: Meeting, video: Bool) async throws -> CallSession {
-        CallSession(
-            title: meeting.title,
-            meetingId: meeting.id,
-            kind: .meeting,
-            webLink: meeting.webLink,
-            participants: [CallParticipant(id: "self", name: "You", isSelf: true, isVideoOn: video)],
-            isVideoOn: video
-        )
+        var url = meeting.webLink
+        if url == nil {
+            let details: MeetingDTO = try await request("GET", path: "meetings/\(meeting.id)")
+            url = details.model.webLink
+        }
+        guard let url, url.isWebexMeeting else {
+            throw WebexError.invalidInput("This meeting has no valid Webex join link.")
+        }
+        return CallSession(title: meeting.title, spaceId: meeting.roomId, meetingId: meeting.id,
+                           kind: .meeting, webLink: url, isVideoOn: video)
     }
 
     public func events() -> AsyncStream<WebexEvent> {
@@ -172,7 +178,7 @@ public final class WebexAPI: WebexBackend {
         _ method: String,
         path: String,
         query: [String: String] = [:],
-        body: [String: String]? = nil
+        body: [String: Any]? = nil
     ) throws -> URLRequest {
         var comps = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)
         if !query.isEmpty {
@@ -194,7 +200,7 @@ public final class WebexAPI: WebexBackend {
         _ method: String,
         path: String,
         query: [String: String] = [:],
-        body: [String: String]? = nil
+        body: [String: Any]? = nil
     ) async throws -> T {
         let (data, _) = try await send(makeRequest(method, path: path, query: query, body: body))
         return try JSONDecoder().decode(T.self, from: data)
@@ -330,6 +336,7 @@ private struct MeetingDTO: Decodable {
     let webLink: String?
     let sipAddress: String?
     let meetingNumber: String?
+    let roomId: String?
     let state: String?
 
     var model: Meeting {
@@ -342,7 +349,8 @@ private struct MeetingDTO: Decodable {
             webLink: webLink.flatMap(URL.init(string:)),
             sipAddress: sipAddress,
             meetingNumber: meetingNumber,
-            state: state.flatMap(MeetingState.init(rawValue:)) ?? .scheduled
+            roomId: roomId,
+            state: state == "active" ? .inProgress : state.flatMap(MeetingState.init(rawValue:)) ?? .scheduled
         )
     }
 }

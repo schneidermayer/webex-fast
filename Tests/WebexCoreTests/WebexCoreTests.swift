@@ -156,11 +156,15 @@ struct WebexCoreTests {
         await store.bootstrap(forceDemo: true)
 
         let initialMeetings = store.meetings.count
-        await store.createMeeting(title: "Sprint Sync", start: .now, durationMinutes: 30, joinImmediately: true)
+        await store.createMeeting(MeetingPlan(title: "Sprint Sync", start: .now, durationMinutes: 30), joinImmediately: true)
         #expect(store.meetings.count == initialMeetings + 1)
         #expect(store.activeCall?.title == "Sprint Sync")
         #expect(store.activeCall?.isVideoOn == true)
 
+        let initialCall = store.activeCall
+        let liveSpace = try #require(store.selectedSpace)
+        await store.startCall(in: liveSpace, video: false)
+        #expect(store.activeCall == initialCall)
         store.toggleMute()
         store.toggleVideo()
         store.toggleScreenShare()
@@ -175,14 +179,17 @@ struct WebexCoreTests {
         #expect(!participant.isVideoOn)
         #expect(participant.isScreenSharing)
 
-        await store.endCall()
+        store.endCall()
         #expect(store.activeCall == nil)
 
+        let created = try #require(store.meetings.first { $0.title == "Sprint Sync" })
+        await store.deleteMeeting(created)
+        #expect(store.meetings.count == initialMeetings)
         let chat = try #require(store.spaces.first { $0.kind == .direct })
         await store.startCall(in: chat, video: false)
         #expect(store.activeCall?.kind == .audio)
         #expect(store.activeCall?.spaceId == chat.id)
-        await store.endCall()
+        store.endCall()
 
         let other = try #require(store.spaces.first { $0.id != store.selectedSpaceId })
         await store.triggerDemoIncomingMessage()
@@ -197,7 +204,7 @@ struct WebexCoreTests {
         store.acceptIncomingCall(video: true)
         #expect(store.incomingCall == nil)
         #expect(store.activeCall?.isVideoOn == true)
-        await store.endCall()
+        store.endCall()
     }
 
     @MainActor

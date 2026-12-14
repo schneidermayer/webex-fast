@@ -49,6 +49,21 @@ private final class Fixture: URLProtocol {
                 status = 400
                 json = #"{"message":"Unexpected message"}"#
             }
+        case ("POST", "/v1/meetings"):
+            let body = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]
+            let guests = body?["invitees"] as? [[String: String]]
+            if body?["adhoc"] as? Bool == true, body?["roomId"] as? String == "r1", body?["start"] == nil {
+                json = #"{"id":"adhoc","roomId":"r1","webLink":"https://demo.webex.com/meet/room"}"#
+            } else if guests == [["email": "elena@example.org"]], body?["end"] as? String == "2026-12-14T10:30:00Z" {
+                json = #"{"id":"invite","title":"Review","start":"2026-12-14T10:00:00Z","end":"2026-12-14T10:30:00Z"}"#
+            } else if body?["roomId"] as? String == "r2", body?["adhoc"] == nil, guests == nil {
+                json = #"{"id":"space","title":"Space meeting","roomId":"r2"}"#
+            } else {
+                status = 400
+                json = #"{"message":"Unexpected meeting"}"#
+            }
+        case ("GET", "/v1/meetings/no-link"):
+            json = #"{"id":"no-link","webLink":"https://example.org/meeting"}"#
         case ("GET", "/v1/meetings") where request.value(forHTTPHeaderField: "Test-Scope") == "messages":
             status = 403
             json = #"{"message":"Meeting scope missing"}"#
@@ -122,6 +137,25 @@ struct WebexAPITests {
         #expect(meetings.first?.start.ISO8601Format() == "2026-12-14T09:00:00Z")
         #expect(meetings.first?.webLink?.absoluteString == "https://meet.webex.com/m/1")
         await #expect(throws: WebexError.self) { try await api.space(id: "forbidden") }
+    }
+
+    @Test func spaceCallsAndMeetingPlans() async throws {
+        let room = Space(id: "r1", title: "Test", kind: .direct)
+        let call = try await api.startCall(space: room, video: false)
+        #expect(call.kind == .audio)
+        #expect(call.spaceId == room.id)
+        #expect(call.webLink?.absoluteString == "https://demo.webex.com/meet/room")
+        let start = try Date("2026-12-14T10:00:00Z", strategy: .iso8601)
+        let plan = MeetingPlan(title: "Review", start: start, durationMinutes: 30, invitees: ["elena@example.org"])
+        let meeting = try await api.createMeeting(plan)
+        #expect(meeting.id == "invite")
+        #expect(meeting.end == plan.end)
+        let linked = try await api.createMeeting(MeetingPlan(title: "Space meeting", start: start, durationMinutes: 30, roomId: "r2"))
+        let cache = try CacheStore()
+        cache.saveMeetings([linked])
+        #expect(cache.loadMeetings().first?.roomId == "r2")
+        let missing = Meeting(id: "no-link", title: "No link", start: start, end: plan.end, hostName: "Host")
+        await #expect(throws: WebexError.self) { try await api.joinMeeting(missing, video: true) }
     }
 
     @Test func attachmentTransferAndCache() async throws {

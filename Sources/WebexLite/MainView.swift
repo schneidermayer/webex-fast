@@ -44,7 +44,7 @@ struct MainView: View {
             case .shortcuts: ShortcutsSheet()
             case .space(let kind, let email, let teamId):
                 NewSpaceSheet(store: store, kind: kind, email: email, teamId: teamId)
-            case .schedule: NewMeetingSheet(store: store)
+            case .schedule(let roomId): NewMeetingSheet(store: store, roomId: roomId)
             case .join: JoinMeetingSheet(store: store)
             }
         }
@@ -222,7 +222,7 @@ struct CreateMenu: View {
             Button("Create a team space", systemImage: "person.3") { panels.sheet = .space(.channel) }
             if includeMeetings {
                 Divider()
-                Button("Schedule a meeting", systemImage: "calendar.badge.plus") { panels.sheet = .schedule }
+                Button("Schedule a meeting", systemImage: "calendar.badge.plus") { panels.sheet = .schedule(nil) }
                 Button("Join a meeting", systemImage: "video") { panels.sheet = .join }
             }
         } label: {

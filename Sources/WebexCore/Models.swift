@@ -132,6 +132,22 @@ public struct MessageThread: Identifiable {
     }
 }
 
+public struct MeetingPlan: Sendable {
+    public let title: String
+    public let start: Date
+    public let end: Date
+    public let roomId: String?
+    public let invitees: [String]
+
+    public init(title: String, start: Date, durationMinutes: Int, roomId: String? = nil, invitees: [String] = []) {
+        self.title = title.trimmed
+        self.start = start
+        self.end = start.addingTimeInterval(Double(durationMinutes) * 60)
+        self.roomId = roomId
+        self.invitees = invitees
+    }
+}
+
 public enum MeetingState: String, Sendable, Codable {
     case scheduled, inProgress, ended
 }
@@ -145,6 +161,7 @@ public struct Meeting: Identifiable, Hashable, Sendable, Codable {
     public var webLink: URL?
     public var sipAddress: String?
     public var meetingNumber: String?
+    public var roomId: String?
     public var state: MeetingState
 
     public init(
@@ -156,6 +173,7 @@ public struct Meeting: Identifiable, Hashable, Sendable, Codable {
         webLink: URL? = nil,
         sipAddress: String? = nil,
         meetingNumber: String? = nil,
+        roomId: String? = nil,
         state: MeetingState = .scheduled
     ) {
         self.id = id
@@ -166,6 +184,7 @@ public struct Meeting: Identifiable, Hashable, Sendable, Codable {
         self.webLink = webLink
         self.sipAddress = sipAddress
         self.meetingNumber = meetingNumber
+        self.roomId = roomId
         self.state = state
     }
 }

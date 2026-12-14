@@ -41,7 +41,7 @@ struct ChatView: View {
             case .content:
                 ContentView(store: store)
             case .meetings:
-                MeetingsView(store: store)
+                MeetingsView(store: store, space: space)
             }
         }
         .onChange(of: store.revealMessageId) { _, id in if id != nil { activity = .messages } }
@@ -63,7 +63,7 @@ struct ChatView: View {
                 Text(subtitle).foregroundStyle(.secondary).font(.callout).lineLimit(1)
             }
             Spacer(minLength: 0)
-            IconButton("Schedule a meeting", "calendar.badge.plus") { panels.sheet = .schedule }
+            IconButton("Schedule a meeting", "calendar.badge.plus") { panels.sheet = .schedule(space.id) }
             CallButtons(store: store, space: space)
         }
         .padding(.horizontal, 17)

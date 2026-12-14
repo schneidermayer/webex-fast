@@ -21,16 +21,11 @@ public protocol WebexBackend: Sendable {
     func editMessage(id: String, roomId: String, text: String) async throws -> Message
     func deleteMessage(id: String, roomId: String) async throws
     func listMeetings() async throws -> [Meeting]
-    func createMeeting(title: String, start: Date, durationMinutes: Int) async throws -> Meeting
+    func createMeeting(_ plan: MeetingPlan) async throws -> Meeting
     func deleteMeeting(id: String) async throws
     func startCall(space: Space, video: Bool) async throws -> CallSession
     func joinMeeting(_ meeting: Meeting, video: Bool) async throws -> CallSession
-    func endCall(_ session: CallSession) async
     func events() -> AsyncStream<WebexEvent>
-}
-
-public extension WebexBackend {
-    func endCall(_ session: CallSession) async {}
 }
 
 public enum KeychainToken {

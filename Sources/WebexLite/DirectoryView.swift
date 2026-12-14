@@ -73,6 +73,6 @@ struct CallButtons: View {
             IconButton("Video call", "video", tint: .webexGreen) {
                 Task { await store.startCall(in: space, video: true) }
             }
-        }.disabled(store.activeCall != nil)
+        }.disabled(!store.canStartCall)
     }
 }

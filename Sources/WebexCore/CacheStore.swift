@@ -70,7 +70,8 @@ public final class CacheStore: @unchecked Sendable {
                 web_link TEXT,
                 sip_address TEXT,
                 meeting_number TEXT,
-                state TEXT NOT NULL
+                state TEXT NOT NULL,
+                room_id TEXT
             );
             CREATE TABLE IF NOT EXISTS marks (
                 kind TEXT NOT NULL,
@@ -84,6 +85,9 @@ public final class CacheStore: @unchecked Sendable {
             """)
         if sqlite3_table_column_metadata(db, nil, "messages", "files", nil, nil, nil, nil, nil) != SQLITE_OK {
             try exec("ALTER TABLE messages ADD COLUMN files TEXT")
+        }
+        if sqlite3_table_column_metadata(db, nil, "meetings", "room_id", nil, nil, nil, nil, nil) != SQLITE_OK {
+            try exec("ALTER TABLE meetings ADD COLUMN room_id TEXT")
         }
         if let legacy = prepare("SELECT 1 FROM messages_fts LIMIT 0") {
             sqlite3_finalize(legacy)
@@ -253,8 +257,8 @@ public final class CacheStore: @unchecked Sendable {
 
     public func saveMeetings(_ meetings: [Meeting]) {
         let sql = """
-            INSERT INTO meetings (id, title, start_ts, end_ts, host_name, web_link, sip_address, meeting_number, state)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO meetings (id, title, start_ts, end_ts, host_name, web_link, sip_address, meeting_number, state, room_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """
         save(meetings, clearing: "meetings", sql: sql) { stmt, meeting in
             bind(stmt, 1, meeting.id)
@@ -266,12 +270,13 @@ public final class CacheStore: @unchecked Sendable {
             bind(stmt, 7, meeting.sipAddress)
             bind(stmt, 8, meeting.meetingNumber)
             bind(stmt, 9, meeting.state.rawValue)
+            bind(stmt, 10, meeting.roomId)
         }
     }
 
     public func loadMeetings() -> [Meeting] {
         let sql = """
-            SELECT id, title, start_ts, end_ts, host_name, web_link, sip_address, meeting_number, state
+            SELECT id, title, start_ts, end_ts, host_name, web_link, sip_address, meeting_number, state, room_id
             FROM meetings ORDER BY start_ts
             """
         return rows(sql) { stmt in
@@ -284,6 +289,7 @@ public final class CacheStore: @unchecked Sendable {
                 webLink: colOptionalText(stmt, 5).flatMap(URL.init(string:)),
                 sipAddress: colOptionalText(stmt, 6),
                 meetingNumber: colOptionalText(stmt, 7),
+                roomId: colOptionalText(stmt, 9),
                 state: MeetingState(rawValue: colText(stmt, 8)) ?? .scheduled
             )
         }

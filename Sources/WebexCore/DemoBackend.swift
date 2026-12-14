@@ -68,6 +68,7 @@ public actor DemoBackend: WebexBackend {
                 hostName: elena.displayName,
                 sipAddress: "standup@inndevs.webex.com",
                 meetingNumber: "2481 904 112",
+                roomId: "ch-general",
                 state: .inProgress
             ),
             Meeting(
@@ -77,7 +78,8 @@ public actor DemoBackend: WebexBackend {
                 end: now.addingTimeInterval(7200),
                 hostName: hannes.displayName,
                 sipAddress: "arch@inndevs.webex.com",
-                meetingNumber: "2481 904 205"
+                meetingNumber: "2481 904 205",
+                roomId: "ch-perf"
             ),
             Meeting(
                 id: "mtg-demo",
@@ -86,7 +88,8 @@ public actor DemoBackend: WebexBackend {
                 end: now.addingTimeInterval(90000),
                 hostName: sara.displayName,
                 sipAddress: "demo@inndevs.webex.com",
-                meetingNumber: "2481 904 389"
+                meetingNumber: "2481 904 389",
+                roomId: "grp-launch"
             ),
         ]
     }
@@ -190,16 +193,17 @@ public actor DemoBackend: WebexBackend {
         messages[roomId]?.removeAll { $0.id == id }
     }
 
-    public func createMeeting(title: String, start: Date, durationMinutes: Int) async throws -> Meeting {
+    public func createMeeting(_ plan: MeetingPlan) -> Meeting {
         let meeting = Meeting(
-            id: "mtg-\(UUID().uuidString.prefix(8))",
-            title: title,
-            start: start,
-            end: start.addingTimeInterval(TimeInterval(durationMinutes * 60)),
+            id: UUID().uuidString,
+            title: plan.title,
+            start: plan.start,
+            end: plan.end,
             hostName: currentUser.displayName,
-            sipAddress: "\(title.lowercased().filter(\.isLetter))@inndevs.webex.com",
+            sipAddress: "\(plan.title.lowercased().filter(\.isLetter))@inndevs.webex.com",
             meetingNumber: "\(Int.random(in: 1000...9999)) \(Int.random(in: 100...999)) \(Int.random(in: 100...999))",
-            state: start.timeIntervalSinceNow <= 300 ? .inProgress : .scheduled
+            roomId: plan.roomId,
+            state: plan.start <= .now ? .inProgress : .scheduled
         )
         meetings.append(meeting)
         return meeting
@@ -209,45 +213,24 @@ public actor DemoBackend: WebexBackend {
         meetings.removeAll { $0.id == id }
     }
 
-    public func startCall(space: Space, video: Bool) async throws -> CallSession {
-        var participants = [CallParticipant(id: currentUser.id, name: currentUser.displayName, isSelf: true, isVideoOn: video)]
-        let others = space.members.lazy.filter { $0.id != self.currentUser.id }
-        for (i, person) in others.prefix(4).enumerated() {
-            participants.append(CallParticipant(
-                id: person.id,
-                name: person.displayName,
-                isMuted: i == 2,
-                isVideoOn: video && i < 2,
-                isSpeaking: i == 0
-            ))
-        }
-        return CallSession(
-            title: space.title,
-            spaceId: space.id,
-            kind: video ? .video : .audio,
-            participants: participants,
-            isVideoOn: video
-        )
+    public func startCall(space: Space, video: Bool) -> CallSession {
+        CallSession(title: space.title, spaceId: space.id, kind: video ? .video : .audio,
+                    participants: participants(space.members, video: video), isVideoOn: video)
     }
 
-    public func joinMeeting(_ meeting: Meeting, video: Bool) async throws -> CallSession {
-        var participants = [CallParticipant(id: currentUser.id, name: currentUser.displayName, isSelf: true, isVideoOn: video)]
-        for (i, person) in teammates.prefix(3).enumerated() {
-            participants.append(CallParticipant(
-                id: person.id,
-                name: person.displayName,
-                isMuted: i == 1,
-                isVideoOn: i == 0,
-                isSpeaking: i == 0
-            ))
+    public func joinMeeting(_ meeting: Meeting, video: Bool) -> CallSession {
+        let people = meeting.roomId.map { members(roomId: $0) } ?? teammates
+        return CallSession(title: meeting.title, spaceId: meeting.roomId, meetingId: meeting.id, kind: .meeting,
+                           participants: participants(people, video: video), isVideoOn: video)
+    }
+
+    private func participants(_ people: [Person], video: Bool) -> [CallParticipant] {
+        let me = CallParticipant(id: currentUser.id, name: currentUser.displayName, isSelf: true, isVideoOn: video)
+        let others = people.filter { $0.id != currentUser.id }
+        return [me] + others.enumerated().map { index, person in
+            CallParticipant(id: person.id, name: person.displayName, isMuted: index == 2,
+                            isVideoOn: video && index < 2, isSpeaking: index == 0)
         }
-        return CallSession(
-            title: meeting.title,
-            meetingId: meeting.id,
-            kind: .meeting,
-            participants: participants,
-            isVideoOn: video
-        )
     }
 
     nonisolated public func events() -> AsyncStream<WebexEvent> {

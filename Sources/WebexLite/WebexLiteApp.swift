@@ -12,7 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 final class Panels {
     enum Sheet: Identifiable, Hashable {
         case account, shortcuts, space(SpaceKind, email: String = "", teamId: String? = nil)
-        case schedule, join
+        case schedule(String?), join
         var id: Self { self }
     }
 
@@ -81,7 +81,7 @@ struct WebexLiteApp: App {
                 Button(store.activeCall?.isVideoOn == true ? "Stop Video" : "Start Video") { store.toggleVideo() }
                     .keyboardShortcut("v", modifiers: [.command, .shift])
                     .disabled(store.activeCall == nil || store.activeCall?.webLink != nil)
-                Button("Leave Call") { Task { await store.endCall() } }
+                Button("Leave Call") { store.endCall() }
                     .keyboardShortcut("l", modifiers: [.command, .shift])
                     .disabled(store.activeCall == nil)
             }

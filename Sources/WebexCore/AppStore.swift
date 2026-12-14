@@ -67,6 +67,8 @@ public final class AppStore {
     public private(set) var pinned = Set<String>()
     public var meetings: [Meeting] = []
     public var activeCall: CallSession?
+    public private(set) var startingCall = false
+    public var canStartCall: Bool { activeCall == nil && !startingCall }
     public var incomingCall: CallSession?
     public var isCallMinimized = false
     public var searchQuery = ""
@@ -461,58 +463,54 @@ public final class AppStore {
         return true
     }
 
-    public func createMeeting(title: String, start: Date, durationMinutes: Int, joinImmediately: Bool = false) async {
-        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        do {
-            let meeting = try await backend.createMeeting(title: trimmed, start: start, durationMinutes: durationMinutes)
-            await handle(.meetingUpdated(meeting))
-            if joinImmediately {
-                await joinMeeting(meeting, video: true)
-            }
-        } catch {
-            errorBanner = error.localizedDescription
+    @discardableResult
+    public func createMeeting(_ plan: MeetingPlan, joinImmediately: Bool = false) async -> Bool {
+        guard !plan.title.isEmpty, plan.start < plan.end, plan.invitees.allSatisfy(\.isEmail),
+              !joinImmediately || canStartCall else { return false }
+        let session = cache
+        if joinImmediately { startingCall = true }
+        defer { if joinImmediately && session === cache { startingCall = false } }
+        guard let meeting = await perform({ try await $0.createMeeting(plan) }) else { return false }
+        await handle(.meetingUpdated(meeting))
+        if joinImmediately, let call = await perform({ try await $0.joinMeeting(meeting, video: true) }) {
+            activeCall = call
+            isCallMinimized = false
         }
+        return true
     }
 
     public func deleteMeeting(_ meeting: Meeting) async {
-        do {
-            try await backend.deleteMeeting(id: meeting.id)
-            meetings.removeAll { $0.id == meeting.id }
-            cache.saveMeetings(meetings)
-        } catch {
-            errorBanner = error.localizedDescription
-        }
+        guard await perform({ try await $0.deleteMeeting(id: meeting.id) }) != nil else { return }
+        meetings.removeAll { $0.id == meeting.id }
+        cache.saveMeetings(meetings)
     }
 
-    // MARK: - Calls & Meetings
-
     public func startCall(in space: Space, video: Bool) async {
-        do {
-            activeCall = try await backend.startCall(space: space, video: video)
-            isCallMinimized = false
-        } catch {
-            errorBanner = error.localizedDescription
-        }
+        await start { try await $0.startCall(space: space, video: video) }
     }
 
     public func joinLink(_ url: URL) {
-        guard url.isWebexMeeting, activeCall == nil else { return }
+        guard url.isWebexMeeting, canStartCall else { return }
         activeCall = CallSession(title: "Webex meeting", kind: .meeting, webLink: url)
         isCallMinimized = false
     }
 
     public func joinMeeting(_ meeting: Meeting, video: Bool) async {
-        do {
-            activeCall = try await backend.joinMeeting(meeting, video: video)
-            isCallMinimized = false
-        } catch {
-            errorBanner = error.localizedDescription
-        }
+        await start { try await $0.joinMeeting(meeting, video: video) }
+    }
+
+    private func start(_ action: (any WebexBackend) async throws -> CallSession) async {
+        guard canStartCall else { return }
+        let session = cache
+        startingCall = true
+        defer { if session === cache { startingCall = false } }
+        guard let call = await perform(action) else { return }
+        activeCall = call
+        isCallMinimized = false
     }
 
     public func acceptIncomingCall(video: Bool) {
-        guard var call = incomingCall else { return }
+        guard canStartCall, var call = incomingCall else { return }
         call.isVideoOn = video
         call.kind = video ? .video : .audio
         incomingCall = nil
@@ -540,11 +538,9 @@ public final class AppStore {
         activeCall?.isHandRaised.toggle()
     }
 
-    public func endCall() async {
-        guard let session = activeCall else { return }
+    public func endCall() {
         activeCall = nil
         isCallMinimized = false
-        await backend.endCall(session)
     }
 
     // MARK: - Search & Demo Helpers
@@ -579,6 +575,7 @@ public final class AppStore {
         filter = .all
         revealMessageId = nil
         errorBanner = nil
+        startingCall = false
         activeCall = nil
         incomingCall = nil
         isCallMinimized = false

@@ -59,7 +59,7 @@ struct SpacesView: View {
                         Spacer(minLength: 4)
                         Button("Join") { Task { await store.joinMeeting(meeting, video: true) } }
                             .buttonStyle(.borderedProminent).tint(.webexGreen).buttonBorderShape(.capsule)
-                            .disabled(store.activeCall != nil)
+                            .disabled(!store.canStartCall)
                     }
                     .padding(.horizontal, 16).padding(.top, 12)
                 }
