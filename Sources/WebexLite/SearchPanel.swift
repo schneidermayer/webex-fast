@@ -1,0 +1,128 @@
+import SwiftUI
+import WebexCore
+
+struct SearchPanel: View {
+    let store: AppStore
+    let panels: Panels
+    @State private var query = ""
+    @FocusState private var focused: Bool
+    @State private var index = 0
+
+    private enum Hit {
+        case space(Space)
+        case message(Message)
+        case meeting(Meeting)
+        case email(String)
+    }
+
+    private var results: [Hit] {
+        let term = query.trimmed
+        var hits: [Hit] = []
+        if panels.searchRoom == nil {
+            if term.isEmail { hits.append(.email(term)) }
+            let rooms = store.spaces.lazy.filter {
+                term.isEmpty || $0.title.localizedStandardContains(term) || $0.members.contains { $0.email.localizedStandardContains(term) }
+            }
+            hits += rooms.prefix(12).map(Hit.space)
+            if !term.isEmpty {
+                hits += store.meetings.filter {
+                    $0.title.localizedStandardContains(term) || $0.meetingNumber?.contains(term) == true
+                }.map(Hit.meeting)
+            }
+        }
+        hits += store.searchResults.map(Hit.message)
+        return hits
+    }
+
+    var body: some View {
+        let hits = results
+        ZStack(alignment: .top) {
+            Color.black.opacity(0.24).ignoresSafeArea().onTapGesture { close() }
+            VStack(spacing: 0) {
+                HStack {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField(panels.searchRoom == nil ? "Search spaces, meetings and messages" : "Search in this space",
+                              text: $query)
+                        .font(.title3)
+                        .textFieldStyle(.plain)
+                        .focused($focused)
+                        .onChange(of: query) { _, value in
+                            index = 0
+                            store.search(value, inRoomOnly: panels.searchRoom != nil)
+                        }
+                        .onSubmit { if hits.indices.contains(index) { select(hits[index]) } }
+                        .onKeyPress(.downArrow) { index = min(index + 1, max(hits.count - 1, 0)); return .handled }
+                        .onKeyPress(.upArrow) { index = max(index - 1, 0); return .handled }
+                    Button("Esc") { close() }.buttonStyle(.borderless).keyboardShortcut(.cancelAction)
+                }.padding(16)
+                Divider()
+                if hits.isEmpty {
+                    Text(query.isEmpty ? "Enter a search term" : "No results").foregroundStyle(.secondary).padding(20)
+                } else {
+                    ScrollViewReader { reader in
+                        ScrollView {
+                            LazyVStack(spacing: 2) {
+                                ForEach(hits.indices, id: \.self) { i in
+                                    Button { select(hits[i]) } label: {
+                                        HStack(spacing: 10) {
+                                            label(hits[i])
+                                            Spacer(minLength: 0)
+                                        }
+                                        .padding(9)
+                                        .background(.primary.opacity(i == index ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 8))
+                                        .contentShape(Rectangle())
+                                    }.buttonStyle(.plain)
+                                }
+                            }.padding(6)
+                        }
+                        .frame(height: min(390, CGFloat(hits.count * 55 + 12)))
+                        .onChange(of: index) { _, i in reader.scrollTo(i) }
+                    }
+                }
+            }
+            .frame(width: 520)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 15))
+            .shadow(color: .black.opacity(0.3), radius: 25, y: 8)
+            .padding(.top, 30)
+        }
+        .task {
+            await Task.yield()
+            focused = true
+        }
+        .onDisappear { store.search("") }
+    }
+
+    @ViewBuilder private func label(_ hit: Hit) -> some View {
+        switch hit {
+        case .space(let room):
+            Avatar(name: room.title)
+            Text(room.title).lineLimit(1)
+        case .message(let message):
+            Avatar(name: message.personName)
+            VStack(alignment: .leading) {
+                Text("\(message.personName) · \(store.spaces.first { $0.id == message.roomId }?.title ?? "")")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text(message.text).lineLimit(1)
+            }
+        case .meeting(let meeting):
+            Image(systemName: "video").frame(width: 30)
+            Text(meeting.title).lineLimit(1)
+            Text(meeting.start, style: .date).foregroundStyle(.secondary)
+        case .email(let email):
+            Image(systemName: "bubble.left").frame(width: 30)
+            Text("Message \(email)").lineLimit(1)
+        }
+    }
+
+    private func select(_ hit: Hit) {
+        close()
+        switch hit {
+        case .space(let space): Task { await store.selectSpace(space) }
+        case .message(let message): Task { await store.reveal(message) }
+        case .meeting: Task { await store.navigate(.meetings) }
+        case .email(let email): panels.sheet = .space(.direct, email: email)
+        }
+    }
+
+    private func close() { panels.searching = false }
+}

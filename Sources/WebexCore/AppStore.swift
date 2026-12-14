@@ -7,19 +7,46 @@ public enum AppMode: Equatable, Sendable {
 }
 
 public enum NavSection: String, CaseIterable, Identifiable, Sendable {
-    case chats = "Chats"
-    case groups = "Groups"
-    case channels = "Channels"
+    case messaging = "Messaging"
     case meetings = "Meetings"
+    case calling = "Calling"
+    case teams = "Teams"
+    case contacts = "Contacts"
 
-    public var id: String { rawValue }
+    public var id: Self { self }
+}
+
+public enum SpaceTab: String, CaseIterable, Sendable {
+    case all = "All"
+    case direct = "Direct"
+    case spaces = "Spaces"
+}
+
+public enum SpaceFilter: String, CaseIterable, Sendable {
+    case all = "All messages"
+    case unread = "Unread"
+    case favorites = "Favorites"
+    case drafts = "Drafts"
+    case muted = "Muted"
 }
 
 @MainActor
 @Observable
 public final class AppStore {
     public var mode: AppMode = .demo
-    public var section: NavSection = .chats
+    public private(set) var section: NavSection = .messaging
+    public var tab: SpaceTab = .all
+    public var filter: SpaceFilter = .all
+    public var revealMessageId: String?
+    private struct Visit: Equatable {
+        let section: NavSection
+        let room: String?
+    }
+    private var back: [Visit] = []
+    private var forward: [Visit] = []
+    private var current: Visit { Visit(section: section, room: selectedSpaceId) }
+    public var canGoBack: Bool { !back.isEmpty }
+    public var canGoForward: Bool { !forward.isEmpty }
     public var me = Person(id: "u-local", displayName: "Local User", email: "")
     public var teams: [Team] = []
     public var spaces: [Space] = []
@@ -71,13 +98,22 @@ public final class AppStore {
         return messagesBySpace[id] ?? []
     }
 
-    public func spaces(for section: NavSection) -> [Space] {
-        switch section {
-        case .chats: spaces.filter { $0.kind == .direct }
-        case .groups: spaces.filter { $0.kind == .group }
-        case .channels: spaces.filter { $0.kind == .channel }
-        case .meetings: []
+    public var matchingSpaces: [Space] {
+        spaces.filter { space in
+            if tab == .direct && space.kind != .direct { return false }
+            if tab == .spaces && space.kind == .direct { return false }
+            return switch filter {
+            case .all: true
+            case .unread: space.unreadCount > 0
+            case .favorites: favorites.contains(space.id)
+            case .drafts: drafts[space.id]?.trimmed.isEmpty == false
+            case .muted: muted.contains(space.id)
+            }
         }
+    }
+
+    public var unreadCount: Int {
+        spaces.reduce(0) { muted.contains($1.id) ? $0 : $0 + $1.unreadCount }
     }
 
     public func favorite(_ roomId: String) {
@@ -198,7 +234,7 @@ public final class AppStore {
     }
 
     private func isReading(_ id: String) -> Bool {
-        id == selectedSpaceId && section != .meetings && (activeCall == nil || isCallMinimized)
+        id == selectedSpaceId && (section == .messaging || section == .teams && selectedSpace?.kind == .channel) && (activeCall == nil || isCallMinimized)
     }
 
     public func markRead(_ id: String, unread: Bool = false) {
@@ -207,18 +243,57 @@ public final class AppStore {
         cache.saveSpaces([spaces[index]], replacingAll: false)
     }
 
-    public func selectSpace(_ space: Space) async {
-        selectedSpaceId = space.id
-        if !searchQuery.isEmpty { search(searchQuery, inRoomOnly: true) }
-        replyingTo = nil
-        editingMessage = nil
-        switch space.kind {
-        case .direct: section = .chats
-        case .group: section = .groups
-        case .channel: section = .channels
+    public func navigate(_ destination: NavSection) async {
+        await visit(Visit(section: destination, room: selectedSpaceId))
+    }
+
+    public func selectSpace(_ space: Space, inTeams: Bool = false) async {
+        await visit(Visit(section: inTeams ? .teams : .messaging, room: space.id))
+    }
+
+    public func stepBack() async {
+        guard let last = back.popLast() else { return }
+        forward.append(current)
+        await visit(last, recording: false)
+    }
+
+    public func stepForward() async {
+        guard let next = forward.popLast() else { return }
+        back.append(current)
+        await visit(next, recording: false)
+    }
+
+    private func visit(_ destination: Visit, recording: Bool = true) async {
+        if recording && current != destination {
+            back.append(current)
+            forward.removeAll()
         }
-        markRead(space.id)
-        if !loaded.contains(space.id) { await loadMessages(for: space.id) }
+        section = destination.section
+        if activeCall != nil { isCallMinimized = true }
+        guard section == .messaging || section == .teams else { return }
+        let id = destination.room ?? selectedSpaceId
+        let available = section == .teams ? spaces.filter { $0.kind == .channel } : spaces
+        guard let room = available.first(where: { $0.id == id }) ?? available.first else { return }
+        if selectedSpaceId != room.id {
+            selectedSpaceId = room.id
+            beginEditing(nil)
+            revealMessageId = nil
+        }
+        if tab != .all && (tab == .direct) != (room.kind == .direct) { tab = .all }
+        markRead(room.id)
+        if !loaded.contains(room.id) { await loadMessages(for: room.id) }
+    }
+
+    public func reveal(_ message: Message) async {
+        guard let space = spaces.first(where: { $0.id == message.roomId }) else { return }
+        await selectSpace(space)
+        guard selectedSpaceId == space.id else { return }
+        if !currentMessages.contains(where: { $0.id == message.id }) {
+            let recent = cache.loadMessages(roomId: space.id, before: message, limit: 20)
+            let ids = Set(currentMessages.map(\.id))
+            messagesBySpace[space.id] = (recent + [message]).filter { !ids.contains($0.id) } + currentMessages
+        }
+        revealMessageId = message.id
     }
 
     public func loadMessages(for roomId: String, earlier: Bool = false) async {
@@ -469,7 +544,10 @@ public final class AppStore {
 
     public func search(_ query: String, inRoomOnly: Bool = false) {
         searchQuery = query
+        guard !query.trimmed.isEmpty else { searchResults = []; return }
+        let ids = Set(spaces.map(\.id))
         searchResults = cache.searchMessages(query: query, roomId: inRoomOnly ? selectedSpaceId : nil)
+            .filter { ids.contains($0.roomId) }
     }
 
     public func triggerDemoIncomingMessage() async {
@@ -487,6 +565,12 @@ public final class AppStore {
 
     private func startSession(user: Person? = nil) async {
         eventTask?.cancel()
+        back = []
+        forward = []
+        section = .messaging
+        tab = .all
+        filter = .all
+        revealMessageId = nil
         errorBanner = nil
         activeCall = nil
         incomingCall = nil

@@ -24,7 +24,7 @@ struct ChatView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Image(systemName: space.kind.icon)
+            Avatar(name: space.title)
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 1) {
                 Text(space.title).font(.headline)

@@ -1,0 +1,97 @@
+import SwiftUI
+import WebexCore
+
+struct AccountSheet: View {
+    let store: AppStore
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("appearance") private var appearance = "System"
+    @AppStorage("compactSidebar") private var compact = false
+    @State private var token = ""
+    @State private var connecting = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Avatar(name: store.me.displayName, status: store.me.status, size: 44)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(store.me.displayName).font(.title2.bold())
+                    Text(store.connectionStatus).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if store.mode == .live {
+                    Button("Sign Out") {
+                        Task {
+                            await store.signOut()
+                            dismiss()
+                        }
+                    }
+                }
+            }
+            Divider()
+            Picker("Appearance", selection: $appearance) {
+                ForEach(["System", "Light", "Dark"], id: \.self) { Text($0) }
+            }.pickerStyle(.segmented)
+            Toggle("Compact navigation", isOn: $compact)
+            Divider()
+            Text("Account & Connection").font(.headline)
+            SecureField("Webex personal access token or OAuth token", text: $token)
+                .textFieldStyle(.roundedBorder)
+            Text("Get a [Webex token](https://developer.webex.com/). It’s saved in your Mac’s Keychain.")
+                .foregroundStyle(.secondary).font(.callout)
+            if let error = store.errorBanner { Text(error).foregroundStyle(.red) }
+            HStack {
+                if connecting { ProgressView().controlSize(.small) }
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Connect") {
+                    connecting = true
+                    Task {
+                        await store.connectLive(token: token)
+                        connecting = false
+                        if store.mode == .live && store.connectionStatus != "Connection failed" { dismiss() }
+                    }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(token.trimmed.isEmpty)
+            }
+        }
+        .disabled(connecting)
+        .padding(24)
+        .frame(width: 440)
+    }
+}
+
+struct ShortcutsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Keyboard shortcuts").font(.title2.bold())
+            Grid(alignment: .leading, horizontalSpacing: 40, verticalSpacing: 9) {
+                shortcut("Search", "⌘ K")
+                shortcut("Search in space", "⌘ F")
+                shortcut("Back / Forward", "⌘ [   /   ⌘ ]")
+                shortcut("New message / Space", "⌘ N   /   ⇧ ⌘ N")
+                shortcut("Messaging, Groups, Teams", "⌘ 1 – 3")
+                shortcut("Meetings, Calling, Contacts", "⌘ 4 – 6")
+                shortcut("Refresh", "⌘ R")
+                shortcut("Mute / Video in demo", "⇧ ⌘ M   /   ⇧ ⌘ V")
+                shortcut("Leave call", "⇧ ⌘ L")
+                shortcut("Settings", "⌘ ,")
+            }
+            Divider()
+            HStack {
+                Link("Webex help", destination: URL(string: "https://help.webex.com")!)
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(24)
+    }
+
+    private func shortcut(_ action: String, _ key: String) -> some View {
+        GridRow {
+            Text(action)
+            Text(key).foregroundStyle(.secondary)
+        }
+    }
+}

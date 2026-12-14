@@ -107,9 +107,9 @@ struct WebexCoreTests {
         let store = AppStore()
         await store.bootstrap(forceDemo: true)
 
-        #expect(store.spaces(for: .chats).count == 2)
-        #expect(store.spaces(for: .groups).count == 2)
-        #expect(store.spaces(for: .channels).count == 3)
+        #expect(store.spaces.count { $0.kind == .direct } == 2)
+        #expect(store.spaces.count { $0.kind == .group } == 2)
+        #expect(store.spaces.count { $0.kind == .channel } == 3)
 
         let teamId = store.teams.first?.id
         let created = await store.createSpace(title: "webrtc", teamId: teamId)
@@ -178,7 +178,7 @@ struct WebexCoreTests {
         await store.endCall()
         #expect(store.activeCall == nil)
 
-        let chat = try #require(store.spaces(for: .chats).first)
+        let chat = try #require(store.spaces.first { $0.kind == .direct })
         await store.startCall(in: chat, video: false)
         #expect(store.activeCall?.kind == .audio)
         #expect(store.activeCall?.spaceId == chat.id)
@@ -244,6 +244,36 @@ struct WebexCoreTests {
         await reopened.switchToDemo()
         #expect(reopened.favorites.isEmpty)
         #expect(reopened.muted.isEmpty)
+    }
+
+    @MainActor
+    @Test func navigationAndFiltering() async throws {
+        let store = AppStore()
+        await store.bootstrap(forceDemo: true)
+        let first = store.selectedSpaceId
+        store.tab = .direct
+        #expect(store.matchingSpaces.allSatisfy { $0.kind == .direct })
+        store.tab = .spaces
+        let group = try #require(store.matchingSpaces.first)
+        store.favorite(group.id)
+        store.filter = .favorites
+        #expect(store.matchingSpaces == [group])
+        store.filter = .drafts
+        store.updateDraft("Unsent", for: group.id)
+        #expect(store.matchingSpaces == [group])
+        store.filter = .all
+        await store.selectSpace(group)
+        await store.navigate(.meetings)
+        await store.stepBack()
+        #expect(store.section == .messaging)
+        #expect(store.selectedSpaceId == group.id)
+        await store.stepBack()
+        #expect(store.selectedSpaceId == first)
+        #expect(store.tab == .all)
+        await store.stepForward()
+        #expect(store.selectedSpaceId == group.id)
+        await store.navigate(.teams)
+        #expect(!store.canGoForward)
     }
 
     @MainActor

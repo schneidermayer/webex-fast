@@ -1,0 +1,113 @@
+import AppKit
+import SwiftUI
+import WebexCore
+
+extension PresenceStatus {
+    var label: String {
+        switch self {
+        case .active: "Active"
+        case .away: "Away"
+        case .busy: "Do not disturb"
+        case .offline: "Offline"
+        case .unknown: ""
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .active: .webexGreen
+        case .busy: .red
+        case .away: .orange
+        case .offline, .unknown: .gray
+        }
+    }
+}
+
+extension Color {
+    static let webexGreen = Color(red: 0.06, green: 0.51, blue: 0.38)
+    static let webexBlue = Color(red: 0.03, green: 0.43, blue: 0.79)
+}
+
+struct Avatar: View {
+    let name: String
+    var status: PresenceStatus = .unknown
+    var size: CGFloat = 30
+
+    private static let palette: [Color] = [
+        .webexBlue, .indigo, .purple, .webexGreen, Color(red: 0.69, green: 0.2, blue: 0.43),
+        Color(red: 0.65, green: 0.33, blue: 0.09), Color(red: 0.04, green: 0.42, blue: 0.48),
+    ]
+
+    var body: some View {
+        let color = Self.palette[name.utf8.reduce(0) { $0 + Int($1) } % Self.palette.count]
+        Text(name.initials)
+            .font(.system(size: size * 0.39, weight: .medium))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(color, in: Circle())
+            .overlay(alignment: .bottomTrailing) {
+                if status != .unknown {
+                    Circle().fill(status.color)
+                        .overlay {
+                            if status == .busy { Capsule().fill(.white).frame(width: size / 5, height: 2) }
+                        }
+                        .frame(width: size / 3, height: size / 3)
+                        .overlay(Circle().stroke(.background, lineWidth: 1.5))
+                        .help(status.label)
+                }
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+struct IconButton: View {
+    let title: String
+    let icon: String
+    let tint: Color?
+    let size: CGFloat
+    let action: () -> Void
+    @State private var hovered = false
+
+    init(_ title: String, _ icon: String, tint: Color? = nil, size: CGFloat = 28, action: @escaping () -> Void) {
+        self.title = title
+        self.icon = icon
+        self.tint = tint
+        self.size = size
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: size * 0.51))
+                .foregroundStyle(tint == nil ? Color.primary.opacity(0.82) : .white)
+                .frame(width: size, height: size)
+                .background(tint ?? .clear, in: Circle())
+                .background(hovered ? Color.primary.opacity(0.11) : .clear, in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help(title)
+        .accessibilityLabel(title)
+    }
+}
+
+struct PillStyle: ButtonStyle {
+    var selected = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .fontWeight(selected ? .semibold : .medium)
+            .foregroundStyle(selected ? .primary : .secondary)
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .background(Color.primary.opacity(selected || configuration.isPressed ? 0.16 : 0), in: Capsule())
+            .contentShape(Capsule())
+    }
+}
+
+func copyToClipboard(_ text: String) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType: .string)
+}

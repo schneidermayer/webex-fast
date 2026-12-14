@@ -1,0 +1,172 @@
+import SwiftUI
+import WebexCore
+
+struct SpacesView: View {
+    @Bindable var store: AppStore
+    @Environment(Panels.self) private var panels
+    @State private var showFavorites = true
+    @State private var collapsedTeams = Set<String>()
+
+    private var teams: Bool { store.section == .teams }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text(store.section.rawValue).font(.system(size: 18, weight: .semibold))
+                Spacer()
+                if !teams {
+                    Menu {
+                        Picker("Filter", selection: $store.filter) {
+                            ForEach(SpaceFilter.allCases, id: \.self) { Text($0.rawValue) }
+                        }.labelsHidden()
+                    } label: {
+                        Image(systemName: "line.3.horizontal.decrease")
+                            .font(.system(size: 15))
+                            .foregroundStyle(store.filter == .all ? Color.primary : .accentColor)
+                    }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .help("Filter spaces")
+                }
+                CreateMenu(includeMeetings: false)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 13)
+            if !teams {
+                HStack(spacing: 2) {
+                    ForEach(SpaceTab.allCases, id: \.self) { tab in
+                        Button(tab.rawValue) { store.tab = tab }
+                            .buttonStyle(PillStyle(selected: store.tab == tab))
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 13)
+                .padding(.top, 5)
+                if store.filter != .all {
+                    HStack {
+                        Text(store.filter.rawValue).font(.callout.weight(.medium))
+                        Spacer()
+                        IconButton("Clear filter", "xmark", size: 20) { store.filter = .all }
+                    }
+                    .padding(.horizontal, 19).padding(.top, 8)
+                }
+                if let meeting = store.meetings.first(where: { $0.end > .now && $0.start.timeIntervalSinceNow < 600 }) {
+                    HStack {
+                        Image(systemName: "calendar").foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(meeting.title).font(.callout.weight(.medium)).lineLimit(1)
+                            Text(meeting.start, style: .time).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 4)
+                        Button("Join") { Task { await store.joinMeeting(meeting, video: true) } }
+                            .buttonStyle(.borderedProminent).tint(.webexGreen).buttonBorderShape(.capsule)
+                            .disabled(store.activeCall != nil)
+                    }
+                    .padding(.horizontal, 16).padding(.top, 12)
+                }
+            }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 1) {
+                        if teams { teamList } else { spaceList }
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.bottom, 10)
+                }
+                .onChange(of: store.selectedSpaceId, initial: true) { _, id in
+                    if let id { proxy.scrollTo(id) }
+                }
+            }
+            .padding(.top, 12)
+        }
+    }
+
+    @ViewBuilder private var spaceList: some View {
+        let spaces = store.matchingSpaces
+        let favorites = spaces.filter { store.favorites.contains($0.id) }
+        if spaces.isEmpty {
+            Text("No matching spaces").foregroundStyle(.secondary).padding(10)
+        } else if favorites.isEmpty || store.filter != .all {
+            ForEach(spaces) { row($0) }
+        } else {
+            Button { showFavorites.toggle() } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: showFavorites ? "chevron.down" : "chevron.right").font(.caption)
+                    Text("Favorites")
+                    Image(systemName: "star.fill").foregroundStyle(.orange).font(.caption)
+                }
+                .padding(8)
+            }.buttonStyle(.plain)
+            if showFavorites { ForEach(favorites) { row($0) } }
+            Divider().padding(8)
+            ForEach(spaces.filter { !store.favorites.contains($0.id) }) { row($0) }
+        }
+    }
+
+    @ViewBuilder private var teamList: some View {
+        let channels = store.spaces.filter { $0.kind == .channel }
+        let byTeam = Dictionary(grouping: channels, by: \.teamId)
+        ForEach(store.teams) { team in
+            let closed = collapsedTeams.contains(team.id)
+            HStack {
+                Button { collapsedTeams.formSymmetricDifference([team.id]) } label: {
+                    HStack {
+                        Image(systemName: closed ? "chevron.right" : "chevron.down").font(.caption)
+                        Text(team.name).fontWeight(.semibold).lineLimit(1)
+                        Spacer()
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                IconButton("Add team space", "plus", size: 22) {
+                    panels.sheet = .space(.channel, teamId: team.id)
+                }
+            }.padding(.horizontal, 9).padding(.vertical, 4)
+            if !closed { ForEach(byTeam[team.id] ?? []) { row($0) } }
+        }
+        let known = Set(store.teams.map(\.id))
+        ForEach(channels.filter { !known.contains($0.teamId ?? "") }) { row($0) }
+        if store.teams.isEmpty && channels.isEmpty {
+            Button("Create a team") { panels.sheet = .space(.channel) }.padding()
+        }
+    }
+
+    private func row(_ space: Space) -> some View {
+        let peer = space.kind == .direct ? space.members.first { $0.id != store.me.id } : nil
+        let status = peer?.status ?? .unknown
+        let team = space.teamId.flatMap { id in store.teams.first { $0.id == id }?.name }
+        let muted = store.muted.contains(space.id)
+        let unread = space.unreadCount > 0
+        let favorite = store.favorites.contains(space.id)
+        return Button {
+            Task { await store.selectSpace(space, inTeams: teams) }
+        } label: {
+            HStack(spacing: 10) {
+                Avatar(name: space.title, status: status)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(space.title).lineLimit(1).font(.system(size: 14, weight: unread ? .bold : .regular))
+                    if let draft = store.drafts[space.id], !draft.trimmed.isEmpty {
+                        Text("Draft · \(draft)").foregroundStyle(.orange).font(.callout).lineLimit(1)
+                    } else if let team, !teams {
+                        Text(team).foregroundStyle(.secondary).font(.callout).lineLimit(1)
+                    } else if status != .unknown {
+                        Text(status.label).foregroundStyle(.secondary).font(.callout)
+                    }
+                }
+                Spacer(minLength: 2)
+                if muted { Image(systemName: "bell.slash").foregroundStyle(.secondary).font(.caption) }
+                if unread {
+                    Circle().fill(muted ? Color.gray : .accentColor).frame(width: 10, height: 10)
+                        .accessibilityLabel("\(space.unreadCount) unread")
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 48)
+            .background(.primary.opacity(store.selectedSpaceId == space.id ? 0.11 : 0), in: Capsule())
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button(favorite ? "Remove from Favorites" : "Add to Favorites") { store.favorite(space.id) }
+            Button(unread ? "Mark as Read" : "Mark as Unread") { store.markRead(space.id, unread: !unread) }
+            Button(muted ? "Unmute" : "Mute") { store.mute(space.id) }
+        }
+    }
+}

@@ -1,379 +1,238 @@
 import SwiftUI
 import WebexCore
 
-extension SpaceKind {
-    var icon: String {
-        switch self {
-        case .direct: "person.circle.fill"
-        case .group: "person.2.fill"
-        case .channel: "number"
-        }
-    }
-}
-
 struct MainView: View {
     let store: AppStore
-    @Binding var showQuickSwitcher: Bool
-    @Binding var showNewSpace: Bool
-    @Binding var showAccount: Bool
-    @State private var sidebarFilter = ""
+    @Bindable var panels: Panels
+    @Environment(\.colorScheme) private var scheme
+    @AppStorage("compactSidebar") private var compact = false
+
+    private var dark: Bool { scheme == .dark }
 
     var body: some View {
-        ZStack {
-            HStack(spacing: 0) {
-                navRail
-                Divider()
-                if store.section != .meetings {
-                    sidebar
-                    Divider()
+        GeometryReader { geometry in
+            let narrow = geometry.size.width < 1050
+            VStack(spacing: 0) {
+                header
+                HStack(spacing: 6) {
+                    navigation(narrow: narrow)
+                    if store.section == .messaging || store.section == .teams {
+                        SpacesView(store: store)
+                            .frame(width: narrow ? 255 : 296)
+                            .background(panelBackground, in: RoundedRectangle(cornerRadius: 12))
+                    }
+                    detail
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(panelBackground)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
-                detailStage
-            }
-
-            if showQuickSwitcher {
-                QuickSwitcherOverlay(store: store, isPresented: $showQuickSwitcher)
+                .padding([.bottom, .trailing], 8)
             }
         }
-        .sheet(isPresented: $showAccount) { AccountSheet(store: store) }
-        .sheet(isPresented: $showNewSpace) { NewSpaceSheet(store: store) }
-    }
-
-    // MARK: - Navigation Rail
-
-    private var navRail: some View {
-        VStack(spacing: 12) {
-            ForEach(NavSection.allCases) { sec in
-                Button { store.section = sec } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: icon(for: sec))
-                            .font(.system(size: 16, weight: .medium))
-                        Text(sec.rawValue)
-                            .font(.system(size: 10))
-                    }
-                    .frame(width: 56, height: 46)
-                    .background(store.section == sec ? Color.accentColor.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 8))
-                    .foregroundStyle(store.section == sec ? Color.accentColor : .secondary)
-                }
-                .buttonStyle(.plain)
-                .overlay(alignment: .topTrailing) {
-                    let count = unreadCount(for: sec)
-                    if count > 0 {
-                        Text("\(count)")
-                            .font(.system(size: 9, weight: .bold))
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 1)
-                            .background(.red, in: Capsule())
-                            .foregroundStyle(.white)
-                            .offset(x: -4, y: 2)
-                    }
-                }
-            }
-
-            Spacer()
-
-            Button { showQuickSwitcher = true } label: {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 15))
-                    .frame(width: 36, height: 36)
-            }
-            .buttonStyle(.plain)
-            .help("Quick Switcher (⌘K)")
-
-            Button { showAccount = true } label: {
-                VStack(spacing: 3) {
-                    Circle()
-                        .fill(store.mode == .live ? Color.green : Color.orange)
-                        .frame(width: 9, height: 9)
-                    Text(store.me.initials)
-                        .font(.system(size: 11, weight: .semibold))
-                }
-                .frame(width: 44, height: 40)
-            }
-            .buttonStyle(.plain)
-            .help("\(store.me.displayName) · \(store.connectionStatus)")
+        .background(LinearGradient(
+            colors: dark ? [Color(white: 0.105), Color(white: 0.055)] : [Color(white: 0.94), Color(white: 0.97)],
+            startPoint: .top, endPoint: .bottom
+        ))
+        .ignoresSafeArea(.container, edges: .top)
+        .disabled(panels.searching)
+        .overlay(alignment: .top) {
+            if panels.searching { SearchPanel(store: store, panels: panels) }
         }
-        .padding(.vertical, 12)
-        .frame(width: 68)
-        .background(.background.secondary)
-    }
-
-    // MARK: - Sidebar
-
-    private var sidebar: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text(store.section.rawValue)
-                    .font(.headline)
-                Spacer()
-                Button { showNewSpace = true } label: {
-                    Image(systemName: "plus")
-                }
-                .buttonStyle(.borderless)
-                .help("New \(store.section.rawValue) (⌘N)")
+        .sheet(item: $panels.sheet) { sheet in
+            switch sheet {
+            case .account: AccountSheet(store: store)
+            case .shortcuts: ShortcutsSheet()
+            case .space(let kind, let email, let teamId):
+                NewSpaceSheet(store: store, kind: kind, email: email, teamId: teamId)
+            case .schedule: NewMeetingSheet(store: store)
+            case .join: JoinMeetingSheet(store: store)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-
-            TextField("Filter…", text: $sidebarFilter)
-                .textFieldStyle(.roundedBorder)
-                .padding(.horizontal, 10)
-                .padding(.bottom, 8)
-
-            List(selection: Binding(
-                get: { store.selectedSpaceId },
-                set: { id in
-                    if let id, let sp = store.spaces.first(where: { $0.id == id }) {
-                        Task { await store.selectSpace(sp) }
-                    }
-                }
-            )) {
-                if store.section == .channels {
-                    let channelsByTeam = Dictionary(grouping: filteredSpaces, by: \.teamId)
-                    ForEach(store.teams) { team in
-                        if let channels = channelsByTeam[team.id] {
-                            Section(team.name) {
-                                ForEach(channels) { spaceRow($0) }
-                            }
-                        }
-                    }
-                    if let ungrouped = channelsByTeam[nil] {
-                        Section("Other Channels") {
-                            ForEach(ungrouped) { spaceRow($0) }
-                        }
-                    }
-                } else {
-                    ForEach(filteredSpaces) { spaceRow($0) }
-                }
-            }
-            .listStyle(.sidebar)
         }
-        .frame(width: 240)
     }
 
-    private func spaceRow(_ space: Space) -> some View {
+    private var panelBackground: LinearGradient {
+        LinearGradient(colors: dark ? [Color(white: 0.146), Color(white: 0.093)] : [.white, Color(white: 0.995)],
+                       startPoint: .top, endPoint: .bottom)
+    }
+
+    private var header: some View {
         HStack(spacing: 8) {
-            Image(systemName: space.kind.icon)
-                .foregroundStyle(.secondary)
-                .frame(width: 16)
-            Text(space.title)
-                .lineLimit(1)
-                .fontWeight(space.unreadCount > 0 ? .semibold : .regular)
-            Spacer()
-            if space.unreadCount > 0 {
-                Text("\(space.unreadCount)")
-                    .font(.caption2.bold())
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.accentColor, in: Capsule())
-                    .foregroundStyle(.white)
+            Button { panels.sheet = .account } label: {
+                HStack(spacing: 9) {
+                    Avatar(name: store.me.displayName, status: store.me.status)
+                    Text(store.me.displayName).fontWeight(.medium).lineLimit(1)
+                }
             }
+            .help("Account & Connection")
+            .buttonStyle(.plain)
+            Spacer(minLength: 4)
+            IconButton("Back (⌘[)", "chevron.left", size: 25) { Task { await store.stepBack() } }
+                .disabled(!store.canGoBack)
+            IconButton("Forward (⌘])", "chevron.right", size: 25) { Task { await store.stepForward() } }
+                .disabled(!store.canGoForward)
+            Button { panels.search() } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                    Text("Search, meet, and call")
+                    Spacer()
+                    Text("⌘K").font(.caption)
+                }
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 14)
+                .frame(minWidth: 235, maxWidth: 390, minHeight: 29)
+                .background(.primary.opacity(0.1), in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            CreateMenu()
+            Spacer(minLength: 4)
+            Button { panels.sheet = .account } label: {
+                HStack(spacing: 6) {
+                    Circle().fill(store.mode == .demo ? Color.orange : .webexGreen).frame(width: 7, height: 7)
+                    Text(store.connectionStatus).font(.callout).lineLimit(1)
+                }
+                .padding(.horizontal, 12).frame(height: 27)
+                .overlay(Capsule().stroke(.primary.opacity(0.28)))
+            }
+            .buttonStyle(.plain)
+            IconButton("Refresh (⌘R)", "arrow.clockwise") { Task { await store.syncAll(user: store.me) } }
         }
-        .tag(space.id)
+        .padding(.leading, 86)
+        .padding(.trailing, 14)
+        .frame(height: 50)
     }
 
-    // MARK: - Detail Stage
+    private func navigation(narrow: Bool) -> some View {
+        let collapsed = narrow || compact
+        return VStack(spacing: 3) {
+            ForEach(NavSection.allCases) { section in
+                if section == .teams { Divider().padding(.vertical, 6) }
+                navButton(section.rawValue, icon: section.icon, collapsed: collapsed, active: store.section == section,
+                          count: section == .messaging ? store.unreadCount : 0) {
+                    Task { await store.navigate(section) }
+                }
+            }
+            Spacer()
+            navButton("Settings", icon: "gearshape.fill", collapsed: collapsed) { panels.sheet = .account }
+            navButton("Help", icon: "questionmark.circle.fill", collapsed: collapsed) { panels.sheet = .shortcuts }
+            if !narrow {
+                navButton(compact ? "Expand" : "Collapse", icon: compact ? "sidebar.right" : "sidebar.left", collapsed: compact) {
+                    compact.toggle()
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 10)
+        .frame(width: collapsed ? 58 : 176)
+    }
 
-    private var detailStage: some View {
+    private func navButton(_ title: String, icon: String, collapsed: Bool, active: Bool = false,
+                           count: Int = 0, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 11) {
+                Image(systemName: icon).font(.system(size: 16)).frame(width: 20)
+                if !collapsed {
+                    Text(title).fontWeight(active ? .semibold : .regular)
+                    Spacer(minLength: 0)
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 37)
+            .foregroundStyle(active ? .primary : .secondary)
+            .background(.primary.opacity(active ? 0.15 : 0), in: Capsule())
+            .overlay(alignment: collapsed ? .topTrailing : .trailing) {
+                if count > 0 {
+                    Text(count > 99 ? "99+" : String(count)).font(.caption.bold()).foregroundStyle(.white)
+                        .padding(.horizontal, 5).frame(minWidth: 18, minHeight: 18)
+                        .background(Color.webexBlue, in: Capsule())
+                        .padding(.trailing, collapsed ? 0 : 7)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(title)
+        .accessibilityLabel(title)
+    }
+
+    private var detail: some View {
         VStack(spacing: 0) {
             if let error = store.errorBanner {
                 HStack {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                    Text(error).lineLimit(2)
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Text(error).lineLimit(3).textSelection(.enabled)
                     Spacer()
-                    Button("Dismiss") { store.errorBanner = nil }.buttonStyle(.borderless)
+                    IconButton("Dismiss", "xmark", size: 22) { store.errorBanner = nil }
                 }
-                .font(.caption)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(.red.opacity(0.15))
+                .padding(9)
+                .background(.orange.opacity(0.12))
             }
-
             if let incoming = store.incomingCall {
-                incomingCallBanner(incoming)
-            }
-
-            if let call = store.activeCall, !store.isCallMinimized {
-                CallStageView(store: store, call: call)
-                    .id(call.id)
-            } else {
-                if let call = store.activeCall {
-                    CallMiniBar(store: store, call: call)
-                    Divider()
-                }
-                mainContent
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    @ViewBuilder
-    private var mainContent: some View {
-        if store.section == .meetings {
-            MeetingsView(store: store)
-        } else if let space = store.selectedSpace {
-            ChatView(store: store, space: space)
-        } else {
-            ContentUnavailableView("Select a conversation", systemImage: "bubble.left.and.bubble.right")
-        }
-    }
-
-    private func incomingCallBanner(_ call: CallSession) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: call.isVideoOn ? "video.fill" : "phone.fill")
-                .foregroundStyle(.green)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Incoming \(call.isVideoOn ? "Video" : "Audio") Call")
-                    .font(.caption.bold())
-                Text(call.title).font(.subheadline)
-            }
-            Spacer()
-            Button("Decline", role: .destructive) { store.declineIncomingCall() }
-            Button("Audio") { store.acceptIncomingCall(video: false) }
-            Button("Video") { store.acceptIncomingCall(video: true) }
-                .buttonStyle(.borderedProminent)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(.green.opacity(0.14))
-    }
-
-    // MARK: - Helpers
-
-    private func icon(for sec: NavSection) -> String {
-        switch sec {
-        case .chats: "bubble.left.fill"
-        case .groups: "person.2.fill"
-        case .channels: "number.square.fill"
-        case .meetings: "video.fill"
-        }
-    }
-
-    private func unreadCount(for sec: NavSection) -> Int {
-        store.spaces(for: sec).reduce(0) { $0 + $1.unreadCount }
-    }
-
-    private var filteredSpaces: [Space] {
-        let list = store.spaces(for: store.section)
-        let q = sidebarFilter.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return list }
-        return list.filter { $0.title.localizedCaseInsensitiveContains(q) }
-    }
-}
-
-// MARK: - Quick Switcher (⌘K)
-
-private struct QuickSwitcherOverlay: View {
-    let store: AppStore
-    @Binding var isPresented: Bool
-    @State private var query = ""
-    @FocusState private var focused: Bool
-
-    private var matchingSpaces: [Space] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return q.isEmpty ? store.spaces : store.spaces.filter { $0.title.localizedCaseInsensitiveContains(q) }
-    }
-
-    private func select(_ space: Space) {
-        Task { await store.selectSpace(space) }
-        isPresented = false
-    }
-
-    var body: some View {
-        ZStack {
-            Color.black.opacity(0.35)
-                .ignoresSafeArea()
-                .onTapGesture { isPresented = false }
-
-            VStack(spacing: 0) {
                 HStack {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Jump to chat, group, or channel…", text: $query)
-                        .textFieldStyle(.plain)
-                        .font(.title3)
-                        .focused($focused)
-                        .onSubmit {
-                            if let first = matchingSpaces.first { select(first) }
-                        }
-                    Button("Esc") { isPresented = false }
-                        .buttonStyle(.borderless)
-                        .keyboardShortcut(.escape, modifiers: [])
+                    Avatar(name: incoming.title)
+                    Text("\(incoming.title) is calling").fontWeight(.semibold)
+                    Spacer()
+                    Button("Decline", role: .destructive) { store.declineIncomingCall() }
+                    IconButton("Answer with audio", "phone.fill", tint: .webexGreen) { store.acceptIncomingCall(video: false) }
+                    IconButton("Answer with video", "video.fill", tint: .webexGreen) { store.acceptIncomingCall(video: true) }
                 }
                 .padding(12)
-
-                Divider()
-
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(matchingSpaces.prefix(12)) { sp in
-                            Button { select(sp) } label: {
-                                HStack {
-                                    Text(sp.title)
-                                    Spacer()
-                                    Text(sp.kind.rawValue).font(.caption).foregroundStyle(.secondary)
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-                .frame(maxHeight: 280)
+                .background(.green.opacity(0.14))
             }
-            .frame(width: 460)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-            .shadow(radius: 18)
+            if let call = store.activeCall, store.isCallMinimized {
+                CallMiniBar(store: store, call: call)
+            }
+            ZStack {
+                if store.activeCall == nil || store.isCallMinimized { content }
+                if let call = store.activeCall {
+                    CallStageView(store: store, call: call)
+                        .id(call.id)
+                        .opacity(store.isCallMinimized ? 0 : 1)
+                        .allowsHitTesting(!store.isCallMinimized)
+                        .accessibilityHidden(store.isCallMinimized)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .onAppear { focused = true }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch store.section {
+        case .meetings: MeetingsView(store: store)
+        case .contacts, .calling: DirectoryView(store: store)
+        case .messaging, .teams:
+            if let space = store.selectedSpace, store.section == .messaging || space.kind == .channel {
+                ChatView(store: store, space: space).id(space.id)
+            } else {
+                ContentUnavailableView(store.section == .teams ? "Select a team space" : "Select a conversation",
+                                       systemImage: store.section.icon)
+            }
+        }
     }
 }
 
-// MARK: - Account Sheet
-
-private struct AccountSheet: View {
-    let store: AppStore
-    @Environment(\.dismiss) private var dismiss
-    @State private var token = ""
+struct CreateMenu: View {
+    @Environment(Panels.self) private var panels
+    var includeMeetings = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Account & Connection").font(.headline)
-            Text("Current: \(store.me.displayName) (\(store.connectionStatus))")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-
-            Divider()
-
-            Text("Connect Cisco Webex").font(.subheadline.bold())
-            SecureField("Paste Webex Personal Access Token or OAuth Bearer token", text: $token)
-                .textFieldStyle(.roundedBorder)
-            Text("Stored in macOS Keychain. You can grab a personal token at developer.webex.com.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            HStack {
-                if store.mode == .live {
-                    Button("Sign Out to Demo", role: .destructive) {
-                        Task {
-                            await store.signOut()
-                            dismiss()
-                        }
-                    }
-                }
-                Spacer()
-                Button("Close") { dismiss() }
-                Button("Connect") {
-                    Task {
-                        await store.connectLive(token: token)
-                        if store.mode == .live { dismiss() }
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        Menu {
+            Button("Send a direct message", systemImage: "bubble.left") { panels.sheet = .space(.direct) }
+            Button("Create a space", systemImage: "person.2") { panels.sheet = .space(.group) }
+            Button("Create a team space", systemImage: "person.3") { panels.sheet = .space(.channel) }
+            if includeMeetings {
+                Divider()
+                Button("Schedule a meeting", systemImage: "calendar.badge.plus") { panels.sheet = .schedule }
+                Button("Join a meeting", systemImage: "video") { panels.sheet = .join }
             }
+        } label: {
+            Image(systemName: "plus").font(.system(size: 13, weight: .medium))
+                .frame(width: 25, height: 25)
+                .overlay(Circle().stroke(.primary.opacity(0.35)))
         }
-        .padding(20)
-        .frame(width: 460)
+        .menuIndicator(.hidden)
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("Add")
     }
 }
