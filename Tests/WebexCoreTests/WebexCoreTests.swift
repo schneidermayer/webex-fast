@@ -352,6 +352,17 @@ struct WebexCoreTests {
         #expect(alerts == [id, id])
     }
 
+    @Test func quickJoinAppearsTenMinutesBeforeAndExpiresAtTheEnd() {
+        let start = Date.now
+        var meeting = Meeting(id: "m", title: "Test", start: start, end: start.addingTimeInterval(1800), hostName: "Owner")
+        #expect(!meeting.showQuickJoin(at: start.addingTimeInterval(-601)))
+        #expect(meeting.showQuickJoin(at: start.addingTimeInterval(-600)))
+        #expect(meeting.showQuickJoin(at: start))
+        #expect(!meeting.showQuickJoin(at: meeting.end))
+        meeting.state = .ended
+        #expect(!meeting.showQuickJoin(at: start))
+    }
+
     @MainActor
     @Test func rescheduleAndJoinDemoMeeting() async throws {
         let store = try AppStore()

@@ -201,6 +201,14 @@ public struct Meeting: Identifiable, Hashable, Sendable, Codable {
     public var roomId: String?
     public var state: MeetingState
 
+    public func hasEnded(at date: Date) -> Bool {
+        state == .ended || end <= date
+    }
+
+    public func showQuickJoin(at date: Date) -> Bool {
+        !hasEnded(at: date) && (state == .inProgress || start.timeIntervalSince(date) <= 600)
+    }
+
     public init(
         id: String,
         title: String,

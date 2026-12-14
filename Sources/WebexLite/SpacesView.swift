@@ -54,19 +54,10 @@ struct SpacesView: View {
                     }
                     .padding(.horizontal, 19).padding(.top, 8)
                 }
-                if let meeting = store.meetings.first(where: { $0.end > .now && $0.start.timeIntervalSinceNow < 600 }) {
-                    HStack {
-                        Image(systemName: "calendar").foregroundStyle(.secondary)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(meeting.title).font(.callout.weight(.medium)).lineLimit(1)
-                            Text(meeting.start, style: .time).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 4)
-                        Button("Join") { Task { await store.joinMeeting(meeting, video: true) } }
-                            .buttonStyle(.borderedProminent).tint(.webexGreen).buttonBorderShape(.capsule)
-                            .disabled(!store.canStartCall)
+                TimelineView(.everyMinute) { context in
+                    if let meeting = store.meetings.first(where: { $0.showQuickJoin(at: context.date) }) {
+                        quickJoin(meeting)
                     }
-                    .padding(.horizontal, 16).padding(.top, 12)
                 }
             }
             ScrollViewReader { proxy in
@@ -83,6 +74,21 @@ struct SpacesView: View {
             }
             .padding(.top, 12)
         }
+    }
+
+    private func quickJoin(_ meeting: Meeting) -> some View {
+        HStack {
+            Image(systemName: "calendar").foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(meeting.title).font(.callout.weight(.medium)).lineLimit(1)
+                Text(meeting.start, style: .time).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            Button("Join") { Task { await store.joinMeeting(meeting, video: true) } }
+                .buttonStyle(.borderedProminent).tint(.webexGreen).buttonBorderShape(.capsule)
+                .disabled(!store.canStartCall)
+        }
+        .padding(.horizontal, 16).padding(.top, 12)
     }
 
     @ViewBuilder private var spaceList: some View {

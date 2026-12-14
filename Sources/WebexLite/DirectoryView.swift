@@ -113,7 +113,7 @@ struct DirectoryView: View {
             }
             Spacer()
             Text(call.date, format: .dateTime.month().day().hour().minute()).foregroundStyle(.secondary)
-            if let meeting = store.meetings.first(where: { $0.id == call.meetingId && $0.end > .now }) {
+            if let meeting = store.meetings.first(where: { $0.id == call.meetingId && !$0.hasEnded(at: .now) }) {
                 Button("Rejoin") { Task { await store.joinMeeting(meeting, video: true) } }
                     .disabled(!store.canStartCall)
             } else if let room = store.spaces.first(where: { $0.id == call.spaceId }) {

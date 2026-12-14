@@ -47,7 +47,7 @@ struct MeetingsView: View {
             TimelineView(.everyMinute) { context in
                 let visible = store.meetings.filter {
                     let matches = space == nil || $0.roomId == space?.id
-                    return matches && (list ? $0.end > context.date && $0.state != .ended : Calendar.current.isDate($0.start, inSameDayAs: date))
+                    return matches && (list ? !$0.hasEnded(at: context.date) : Calendar.current.isDate($0.start, inSameDayAs: date))
                 }
                 if visible.isEmpty {
                     ContentUnavailableView("No meetings", systemImage: "calendar")
@@ -98,7 +98,7 @@ struct MeetingsView: View {
     }
 
     private func row(_ meeting: Meeting, now: Date) -> some View {
-        let ended = meeting.state == .ended || meeting.end < now
+        let ended = meeting.hasEnded(at: now)
         let live = !ended && (meeting.state == .inProgress || meeting.start <= now)
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
