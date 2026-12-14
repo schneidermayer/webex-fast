@@ -2,23 +2,29 @@
 
 Native Webex client for macOS 14+ built with Swift 6, SwiftUI, SQLite and WebKit. No third-party packages.
 
-- Chat in direct messages, groups and team channels. Reply in threads, edit or delete messages, and search cached conversations offline.
-- Switch spaces with `⌘K`. Drafts are saved per space.
-- Schedule meetings or start one from a chat. Live meetings open in WebKit. Demo calls use local WebRTC loopback.
+- Message people, groups and teams. Join public spaces, manage members, reply in threads, quote, edit and share files.
+- Press `⌘K` to switch spaces or search meetings and cached messages. Use `⌘F` in a space and `⌘/` for shortcuts.
+- Start audio or video calls from a space. Schedule, edit or delete meetings and join by link or number.
 
 ## Run
 
 ```sh
 swift run webex-lite --demo
-./scripts/install.sh  # Build, install in ~/Applications and launch
+./scripts/install.sh  # Install and launch ~/Applications/webex-lite.app
 ```
 
-Demo mode needs no credentials. To connect, open **Account & Connection** (`⌘,`) and enter a Webex personal access token or OAuth bearer token. The app saves it in Keychain. You can also set `WEBEX_ACCESS_TOKEN`.
+Demo mode runs in memory. Use the **Demo** menu to simulate messages and incoming calls. Local WebRTC calls use sample media unless you enable the camera and microphone in Settings.
+
+## Connect
+
+Open Settings (`⌘,`) and enter a [Webex token](https://developer.webex.com/). Personal and OAuth tokens are stored in Keychain. `WEBEX_ACCESS_TOKEN` overrides the saved token.
+
+Space calls use [ad hoc Webex meetings](https://developer.webex.com/meeting/docs/api/v1/meetings/create-a-meeting) and require `spark:all`. Live meetings open in WebKit. Use the meeting page to share your screen or raise your hand.
+
+Drafts, favorites, mute settings, pins, unread counts and call history stay on this Mac. Cached messages remain searchable offline. Enable notifications in the installed app’s Settings.
 
 ## Contribute
 
-We encourage contributions and pull requests from people and AI agents, including AI-assisted and fully autonomous PRs.
-
-Read [AGENTS.md](AGENTS.md), keep changes focused and add tests for behavior changes. Run `swift test` before submitting. For cache and search performance, run `swift run -c release webex-lite --benchmark`.
+Pull requests from people and AI agents are welcome, including AI-assisted and autonomous changes. Read [AGENTS.md](AGENTS.md), test behavior changes and run `swift test`. Benchmark the cache with `swift run -c release webex-lite --benchmark`.
 
 [MIT](LICENSE) © 2026 Hannes Schneidermayer. Not affiliated with Cisco.
