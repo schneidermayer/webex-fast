@@ -6,6 +6,7 @@ struct AccountSheet: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("appearance") private var appearance = "System"
     @AppStorage("compactSidebar") private var compact = false
+    @AppStorage("demoDevices") private var demoDevices = false
     @State private var token = ""
     @State private var connecting = false
 
@@ -32,6 +33,9 @@ struct AccountSheet: View {
                 ForEach(["System", "Light", "Dark"], id: \.self) { Text($0) }
             }.pickerStyle(.segmented)
             Toggle("Compact navigation", isOn: $compact)
+            if store.mode == .demo {
+                Toggle("Use camera and microphone in new demo calls", isOn: $demoDevices)
+            }
             Divider()
             Text("Account & Connection").font(.headline)
             SecureField("Webex personal access token or OAuth token", text: $token)
@@ -74,7 +78,8 @@ struct ShortcutsSheet: View {
                 shortcut("Messaging, Groups, Teams", "⌘ 1 – 3")
                 shortcut("Meetings, Calling, Contacts", "⌘ 4 – 6")
                 shortcut("Refresh", "⌘ R")
-                shortcut("Mute / Video in demo", "⇧ ⌘ M   /   ⇧ ⌘ V")
+                shortcut("Mute / Video", "⇧ ⌘ M   /   ⇧ ⌘ V")
+                shortcut("Raise hand in demo", "⇧ ⌘ R")
                 shortcut("Leave call", "⇧ ⌘ L")
                 shortcut("Settings", "⌘ ,")
             }

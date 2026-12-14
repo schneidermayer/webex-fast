@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 import WebKit
 import WebexCore
@@ -8,23 +7,19 @@ struct CallMiniBar: View {
     let call: CallSession
 
     var body: some View {
-        HStack(spacing: 12) {
-            Circle().fill(.green).frame(width: 8, height: 8)
-            Text(call.title).font(.subheadline.bold())
-            Text(call.startedAt, style: .timer).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        HStack(spacing: 10) {
+            Circle().fill(Color.webexGreen).frame(width: 8, height: 8)
+            Text(call.title).fontWeight(.semibold).lineLimit(1)
+            Text(call.startedAt, style: .timer).monospacedDigit().foregroundStyle(.secondary)
             Spacer()
-            Button { store.toggleMute() } label: {
-                Image(systemName: call.isMuted ? "mic.slash.fill" : "mic.fill")
-            }
-            Button { store.toggleVideo() } label: {
-                Image(systemName: call.isVideoOn ? "video.fill" : "video.slash.fill")
-            }
-            Button("Expand") { store.isCallMinimized = false }
-            Button("Leave", role: .destructive) { store.endCall() }
+            DeviceButtons(store: store, call: call)
+                .labelStyle(.iconOnly)
+            IconButton("Expand call", "arrow.up.left.and.arrow.down.right") { store.isCallMinimized = false }
+            IconButton("Leave call", "phone.down.fill", tint: .red, action: store.endCall)
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.borderless)
         .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .frame(height: 44)
         .background(.green.opacity(0.12))
     }
 }
@@ -32,274 +27,148 @@ struct CallMiniBar: View {
 struct CallStageView: View {
     let store: AppStore
     let call: CallSession
+    @Environment(CallMedia.self) private var media
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Circle().fill(.green).frame(width: 8, height: 8)
-                Text(call.title).font(.headline)
-                Text(call.startedAt, style: .timer)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                Text(call.title).font(.headline).lineLimit(1)
+                Text(call.startedAt, style: .timer).monospacedDigit().foregroundStyle(.secondary)
                 Spacer()
                 if let url = call.webLink {
-                    Button { NSWorkspace.shared.open(url) } label: {
-                        Label("Open in Browser", systemImage: "safari")
-                    }
-                    .buttonStyle(.borderless)
+                    Link("Open in browser", destination: url)
                 }
-                Button { store.isCallMinimized = true } label: {
-                    Label("Back to Chat", systemImage: "chevron.down")
-                }
-                .buttonStyle(.bordered)
+                Button("Back to chat", systemImage: "chevron.down") { store.isCallMinimized = true }
+                    .buttonStyle(PillStyle(selected: true))
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .frame(height: 48)
+            if let error = media.error {
+                Text(error).font(.callout).foregroundStyle(.orange).padding(.bottom, 8)
+            }
+            if call.webLink == nil {
+                demoStage
+            } else {
+                CallWebView(store: store, call: call, media: media)
+            }
+            controls
+        }
+        .foregroundStyle(.white)
+        .background(Color(white: 0.095))
+        .environment(\.colorScheme, .dark)
+    }
 
-            Divider()
-
+    private var demoStage: some View {
+        let showVideo = call.isVideoOn || media.sharing
+        let speaker = showVideo ? nil : call.participants.first { $0.isSpeaking }
+        let others = call.participants.filter { !$0.isSelf && $0.id != speaker?.id }
+        return VStack(spacing: 8) {
             ZStack {
-                Color.black.opacity(0.92)
-                if call.webLink != nil {
-                    CallWebView(call: call)
-                } else {
-                    VStack(spacing: 12) {
-                        CallWebView(call: call)
-                            .frame(maxHeight: call.isVideoOn || call.isScreenSharing ? 340 : 64)
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
-
-                        participantGrid
+                CallWebView(store: store, call: call, media: media)
+                    .opacity(showVideo ? 1 : 0)
+                if !showVideo {
+                    VStack(spacing: 14) {
+                        Avatar(name: speaker?.name ?? store.me.displayName, size: 92)
+                        if let speaker { Text(speaker.name).font(.title2.weight(.medium)) }
                     }
-                    .padding(16)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(white: 0.16))
+            .overlay(alignment: .bottomLeading) {
+                HStack(spacing: 6) {
+                    if call.isMuted { Image(systemName: "mic.slash.fill").foregroundStyle(.red) }
+                    if call.isHandRaised { Image(systemName: "hand.raised.fill").foregroundStyle(.yellow) }
+                    Text(media.sharing ? "Sharing your screen" : "You")
+                    if let status = media.status { Text("·  \(status)").foregroundStyle(.secondary) }
+                }
+                .font(.callout)
+                .padding(.horizontal, 10).frame(height: 26)
+                .background(.black.opacity(0.6), in: Capsule())
+                .padding(10)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .onChange(of: call.isScreenSharing) { if !call.isScreenSharing { media.sharing = false } }
 
-            Divider()
-            controlsBar
-        }
-    }
-
-    private var participantGrid: some View {
-        let cols = [GridItem(.adaptive(minimum: 180), spacing: 12)]
-        return LazyVGrid(columns: cols, spacing: 12) {
-            ForEach(call.participants) { p in
-                VStack(spacing: 8) {
-                    ZStack {
-                        Circle()
-                            .fill(p.isSelf ? Color.accentColor.opacity(0.35) : Color.white.opacity(0.14))
-                            .frame(width: 56, height: 56)
-                        Text(p.initials)
-                            .font(.title3.bold())
-                            .foregroundStyle(.white)
-                    }
-                    .overlay(
-                        Circle().stroke(p.isSpeaking ? Color.green : .clear, lineWidth: 3)
-                    )
-
-                    HStack(spacing: 6) {
-                        Text(p.isSelf ? "\(p.name) (You)" : p.name)
-                            .font(.caption.bold())
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                        if p.isMuted {
-                            Image(systemName: "mic.slash.fill").font(.caption2).foregroundStyle(.red)
-                        }
-                        if p.isSelf && call.isHandRaised {
-                            Image(systemName: "hand.raised.fill").font(.caption2).foregroundStyle(.yellow)
+            if !others.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(others) { person in
+                            VStack(spacing: 8) {
+                                Avatar(name: person.name, size: 46)
+                                HStack(spacing: 5) {
+                                    if person.isMuted { Image(systemName: "mic.slash.fill").foregroundStyle(.red) }
+                                    Text(person.name).lineLimit(1)
+                                }
+                                .font(.callout)
+                            }
+                            .frame(width: 152, height: 104)
+                            .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
+                            .overlay {
+                                if person.isSpeaking { RoundedRectangle(cornerRadius: 10).strokeBorder(.green, lineWidth: 2) }
+                            }
                         }
                     }
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 16)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                .scrollIndicators(.hidden)
+                .frame(height: 104)
+                .defaultScrollAnchor(.center)
             }
         }
+        .padding(.horizontal, 12)
     }
 
-    private var controlsBar: some View {
-        HStack(spacing: 14) {
-            Spacer()
-            controlButton(
-                title: call.isMuted ? "Unmute" : "Mute",
-                icon: call.isMuted ? "mic.slash.fill" : "mic.fill",
-                active: call.isMuted,
-                tint: .red
-            ) { store.toggleMute() }
-
-            controlButton(
-                title: call.isVideoOn ? "Stop Video" : "Start Video",
-                icon: call.isVideoOn ? "video.fill" : "video.slash.fill",
-                active: call.isVideoOn,
-                tint: .accentColor
-            ) { store.toggleVideo() }
-
-            controlButton(
-                title: call.isScreenSharing ? "Stop Share" : "Share",
-                icon: "rectangle.inset.filled.and.person.filled",
-                active: call.isScreenSharing,
-                tint: .green
-            ) { store.toggleScreenShare() }
-
-            controlButton(
-                title: "Hand",
-                icon: "hand.raised.fill",
-                active: call.isHandRaised,
-                tint: .yellow
-            ) { store.toggleHandRaise() }
-
-            Button(role: .destructive) {
-                store.endCall()
-            } label: {
-                Label("Leave", systemImage: "phone.down.fill")
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
+    private var controls: some View {
+        HStack(spacing: 8) {
+            DeviceButtons(store: store, call: call)
+            if call.webLink == nil {
+                Button(call.isScreenSharing ? "Stop sharing" : "Share", systemImage: "rectangle.on.rectangle",
+                       action: store.toggleScreenShare)
+                    .foregroundStyle(call.isScreenSharing ? .green : .white)
+                Button(call.isHandRaised ? "Lower hand" : "Raise hand", systemImage: "hand.raised.fill",
+                       action: store.toggleHandRaise)
+                    .foregroundStyle(call.isHandRaised ? .yellow : .white)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(.red)
-            Spacer()
+            IconButton("Leave call", "phone.down.fill", tint: .red, size: 36, action: store.endCall)
         }
-        .padding(.vertical, 12)
-        .background(.background)
-    }
-
-    private func controlButton(title: String, icon: String, active: Bool, tint: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 4) {
-                Image(systemName: icon).font(.system(size: 16))
-                Text(title).font(.caption2)
-            }
-            .frame(width: 72, height: 46)
-            .background(active ? tint.opacity(0.22) : Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
-        }
-        .buttonStyle(.plain)
+        .buttonStyle(CallButtonStyle())
+        .padding(.vertical, 14)
     }
 }
 
-// MARK: - Lazy WebKit WebRTC Engine
+private struct CallButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.callout.weight(.medium))
+            .padding(.horizontal, 12).frame(height: 36)
+            .background(.white.opacity(configuration.isPressed ? 0.25 : 0.13), in: Capsule())
+    }
+}
 
-private struct CallWebView: NSViewRepresentable {
+struct DeviceButtons: View {
+    let store: AppStore
     let call: CallSession
+    var menu = false
+    @Environment(CallMedia.self) private var media
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeNSView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.mediaTypesRequiringUserActionForPlayback = []
-        let webView = WKWebView(frame: .zero, configuration: config)
-        webView.uiDelegate = context.coordinator
-        webView.setValue(false, forKey: "drawsBackground")
-
-        if let webLink = call.webLink {
-            webView.load(URLRequest(url: webLink))
-        } else {
-            webView.loadHTMLString(Self.loopbackHTML(video: call.isVideoOn), baseURL: nil)
+    var body: some View {
+        let demo = call.webLink == nil
+        let muted = demo ? call.isMuted : media.microphone == .muted
+        let video = demo ? call.isVideoOn : media.camera == .active
+        if demo || media.microphone != .none {
+            Button(muted ? "Unmute" : "Mute", systemImage: muted ? "mic.slash.fill" : "mic.fill") {
+                media.toggleMute(store)
+            }
+            .keyboardShortcut(menu ? KeyboardShortcut("m", modifiers: [.command, .shift]) : nil)
+            .foregroundStyle(muted ? Color.red : .primary)
+            .help(muted ? "Unmute microphone (⇧⌘M)" : "Mute microphone (⇧⌘M)")
         }
-        return webView
-    }
-
-    func updateNSView(_ webView: WKWebView, context: Context) {
-        guard call.webLink == nil else { return }
-        let js = "window.syncState?.(\(call.isMuted), \(call.isVideoOn), \(call.isScreenSharing));"
-        webView.evaluateJavaScript(js, completionHandler: nil)
-    }
-
-    static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
-        webView.evaluateJavaScript("window.stopCall?.();", completionHandler: nil)
-        webView.loadHTMLString("", baseURL: nil)
-    }
-
-    final class Coordinator: NSObject, WKUIDelegate {
-        func webView(
-            _ webView: WKWebView,
-            requestMediaCapturePermissionFor origin: WKSecurityOrigin,
-            initiatedByFrame frame: WKFrameInfo,
-            type: WKMediaCaptureType,
-            decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void
-        ) {
-            decisionHandler(.prompt)
+        if demo || media.camera != .none {
+            Button(video ? "Stop video" : "Start video", systemImage: video ? "video.fill" : "video.slash.fill") {
+                media.toggleVideo(store)
+            }
+            .keyboardShortcut(menu ? KeyboardShortcut("v", modifiers: [.command, .shift]) : nil)
+            .help(video ? "Stop camera (⇧⌘V)" : "Start camera (⇧⌘V)")
         }
-    }
-
-    private static func loopbackHTML(video: Bool) -> String {
-        """
-        <!doctype html><html><head><style>
-        html,body{margin:0;height:100%;background:#111;color:#ddd;font:12px -apple-system,sans-serif;display:flex;align-items:center;justify-content:center;overflow:hidden}
-        #wrap{position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center}
-        video{width:100%;height:100%;object-fit:cover;display:none}
-        #badge{position:absolute;bottom:8px;left:10px;background:rgba(0,0,0,.6);padding:4px 8px;border-radius:6px}
-        </style></head><body><div id="wrap">
-        <video id="remote" autoplay playsinline muted></video>
-        <div id="badge">WebRTC ready</div>
-        </div><script>
-        let pc1, pc2, stream, screenStream, muted = false, videoOn = \(video), sharing = false;
-        const videoEl = document.getElementById('remote');
-        const badge = document.getElementById('badge');
-
-        async function startLoopback() {
-          try {
-            stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: videoOn });
-            badge.textContent = 'WebRTC loopback connected (live device)';
-          } catch {
-            const c = document.createElement('canvas'); c.width = 640; c.height = 360;
-            const ctx = c.getContext('2d');
-            setInterval(() => {
-              ctx.fillStyle = '#18222f'; ctx.fillRect(0, 0, c.width, c.height);
-              ctx.fillStyle = '#4da3ff'; ctx.font = '600 22px -apple-system';
-              ctx.fillText('webex-lite WebRTC Loopback', 170, 175);
-              ctx.fillStyle = '#8fa6bf'; ctx.font = '14px -apple-system';
-              ctx.fillText(new Date().toLocaleTimeString(), 280, 205);
-            }, 500);
-            stream = c.captureStream(15);
-            badge.textContent = 'WebRTC loopback connected (synthetic stream)';
-          }
-          pc1 = new RTCPeerConnection(); pc2 = new RTCPeerConnection();
-          pc1.onicecandidate = e => e.candidate && pc2.addIceCandidate(e.candidate);
-          pc2.onicecandidate = e => e.candidate && pc1.addIceCandidate(e.candidate);
-          pc2.ontrack = e => { videoEl.srcObject = e.streams[0]; updateVisibility(); };
-          stream.getTracks().forEach(t => pc1.addTrack(t, stream));
-          const offer = await pc1.createOffer();
-          await pc1.setLocalDescription(offer);
-          await pc2.setRemoteDescription(offer);
-          const answer = await pc2.createAnswer();
-          await pc2.setLocalDescription(answer);
-          await pc1.setRemoteDescription(answer);
-          updateVisibility();
-        }
-
-        function updateVisibility() {
-          videoEl.style.display = (videoOn || sharing) ? 'block' : 'none';
-          if (stream) {
-            stream.getAudioTracks().forEach(t => t.enabled = !muted);
-            stream.getVideoTracks().forEach(t => t.enabled = videoOn);
-          }
-        }
-
-        window.syncState = async (m, v, s) => {
-          muted = m; videoOn = v;
-          if (s && !sharing && navigator.mediaDevices?.getDisplayMedia) {
-            try {
-              screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
-              videoEl.srcObject = screenStream;
-              sharing = true;
-              badge.textContent = 'Sharing screen';
-            } catch { sharing = false; }
-          } else if (!s && sharing) {
-            screenStream?.getTracks().forEach(t => t.stop());
-            screenStream = null; sharing = false;
-            badge.textContent = 'WebRTC loopback connected';
-          }
-          updateVisibility();
-        };
-
-        window.stopCall = () => {
-          stream?.getTracks().forEach(t => t.stop());
-          screenStream?.getTracks().forEach(t => t.stop());
-          pc1?.close(); pc2?.close();
-        };
-
-        startLoopback();
-        </script></body></html>
-        """
     }
 }

@@ -30,6 +30,7 @@ struct WebexLiteApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var store = AppStore()
     @State private var panels = Panels()
+    @State private var media = CallMedia()
     @AppStorage("appearance") private var appearance = "System"
     private let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1-0"
 
@@ -37,6 +38,7 @@ struct WebexLiteApp: App {
         Window("webex-lite", id: "main") {
             MainView(store: store, panels: panels)
                 .environment(panels)
+                .environment(media)
                 .preferredColorScheme(appearance == "System" ? nil : appearance == "Dark" ? .dark : .light)
                 .frame(minWidth: 900, minHeight: 600)
                 .task { await store.bootstrap(forceDemo: CommandLine.arguments.contains("--demo")) }
@@ -75,12 +77,13 @@ struct WebexLiteApp: App {
                 Button("Keyboard Shortcuts") { panels.sheet = .shortcuts }.keyboardShortcut("/")
             }
             CommandMenu("Call") {
-                Button(store.activeCall?.isMuted == true ? "Unmute" : "Mute") { store.toggleMute() }
-                    .keyboardShortcut("m", modifiers: [.command, .shift])
-                    .disabled(store.activeCall == nil || store.activeCall?.webLink != nil)
-                Button(store.activeCall?.isVideoOn == true ? "Stop Video" : "Start Video") { store.toggleVideo() }
-                    .keyboardShortcut("v", modifiers: [.command, .shift])
-                    .disabled(store.activeCall == nil || store.activeCall?.webLink != nil)
+                if let call = store.activeCall {
+                    DeviceButtons(store: store, call: call, menu: true).environment(media)
+                    if call.webLink == nil {
+                        Button(call.isHandRaised ? "Lower Hand" : "Raise Hand") { store.toggleHandRaise() }
+                            .keyboardShortcut("r", modifiers: [.command, .shift])
+                    }
+                }
                 Button("Leave Call") { store.endCall() }
                     .keyboardShortcut("l", modifiers: [.command, .shift])
                     .disabled(store.activeCall == nil)
