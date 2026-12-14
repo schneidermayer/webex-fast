@@ -46,7 +46,7 @@ extension AppStore {
 
     public func joinLink(_ url: URL) {
         guard url.isWebexMeeting, canStartCall else { return }
-        activeCall = CallSession(title: "Webex meeting", kind: .meeting, webLink: url)
+        activeCall = CallSession(title: "Webex meeting", kind: .meeting, webLink: url, isVideoOn: true)
         isCallMinimized = false
     }
 

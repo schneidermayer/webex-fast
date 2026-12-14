@@ -454,6 +454,7 @@ struct WebexCoreTests {
         store.joinLink(link)
         store.joinLink(try #require(URL(string: "https://example.webex.com/meet/other")))
         #expect(store.activeCall?.webLink == link)
+        #expect(store.activeCall?.isVideoOn == true)
     }
 
     @MainActor
