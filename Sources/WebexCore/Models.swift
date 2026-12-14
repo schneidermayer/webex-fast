@@ -167,6 +167,14 @@ public struct Meeting: Identifiable, Hashable, Sendable, Codable {
     }
 }
 
+public extension URL {
+    var isWebexMeeting: Bool {
+        guard scheme == "https", user == nil, password == nil, port == nil || port == 443,
+              let host = host?.lowercased() else { return false }
+        return host == "webex.com" || host.hasSuffix(".webex.com")
+    }
+}
+
 public enum CallKind: String, Sendable, Codable {
     case audio, video, meeting
 }

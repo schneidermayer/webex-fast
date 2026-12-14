@@ -108,7 +108,7 @@ struct MeetingsView: View {
     }
 }
 
-private struct NewMeetingSheet: View {
+struct NewMeetingSheet: View {
     let store: AppStore
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
@@ -144,5 +144,33 @@ private struct NewMeetingSheet: View {
         }
         .padding(20)
         .frame(width: 400)
+    }
+}
+
+struct JoinMeetingSheet: View {
+    let store: AppStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var input = ""
+
+    var body: some View {
+        let url = URL(string: input.trimmed)
+        let meeting = store.meetings.first { $0.meetingNumber?.filter(\.isNumber) == input.filter(\.isNumber) && !input.trimmed.isEmpty }
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Join a meeting").font(.title2.bold())
+            TextField("Webex link or scheduled meeting number", text: $input).textFieldStyle(.roundedBorder)
+            if let meeting { Text(meeting.title).foregroundStyle(.secondary) }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Join") {
+                    if let meeting { Task { await store.joinMeeting(meeting, video: true) } }
+                    else if let url { store.joinLink(url) }
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(store.activeCall != nil || (meeting == nil && url?.isWebexMeeting != true))
+            }
+        }
+        .padding(24).frame(width: 420)
     }
 }

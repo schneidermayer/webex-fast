@@ -217,7 +217,7 @@ private struct CallWebView: NSViewRepresentable {
             type: WKMediaCaptureType,
             decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void
         ) {
-            decisionHandler(.grant)
+            decisionHandler(.prompt)
         }
     }
 

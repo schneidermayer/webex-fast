@@ -414,6 +414,12 @@ public final class AppStore {
         }
     }
 
+    public func joinLink(_ url: URL) {
+        guard url.isWebexMeeting, activeCall == nil else { return }
+        activeCall = CallSession(title: "Webex meeting", kind: .meeting, webLink: url)
+        isCallMinimized = false
+    }
+
     public func joinMeeting(_ meeting: Meeting, video: Bool) async {
         do {
             activeCall = try await backend.joinMeeting(meeting, video: video)

@@ -246,6 +246,21 @@ struct WebexCoreTests {
         #expect(reopened.muted.isEmpty)
     }
 
+    @MainActor
+    @Test func joinOnlyWebexLinksAndKeepActiveCall() throws {
+        let store = AppStore()
+        for link in ["http://meet.webex.com/m", "https://webex.com.example.org", "https://user@webex.com",
+                     "file:///tmp/meeting", "https://notwebex.com", "https://meet.webex.com:8080"] {
+            let url = try #require(URL(string: link))
+            store.joinLink(url)
+            #expect(store.activeCall == nil)
+        }
+        let link = try #require(URL(string: "https://meet.webex.com/meet/name"))
+        store.joinLink(link)
+        store.joinLink(try #require(URL(string: "https://example.webex.com/meet/other")))
+        #expect(store.activeCall?.webLink == link)
+    }
+
     @Test func mercuryUsesOnlyActivityReferences() throws {
         let data = Data("""
             {"id":"event","data":{"eventType":"conversation.activity","activity":{
