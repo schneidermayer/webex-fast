@@ -2,12 +2,6 @@ import AppKit
 import SwiftUI
 import WebexCore
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        if !Bundle.main.bundlePath.hasSuffix(".app") { NSApp.setActivationPolicy(.regular) }
-    }
-}
-
 @Observable @MainActor
 final class Panels {
     enum Sheet: Identifiable, Hashable {
@@ -41,7 +35,16 @@ struct WebexLiteApp: App {
                 .environment(media)
                 .preferredColorScheme(appearance == "System" ? nil : appearance == "Dark" ? .dark : .light)
                 .frame(minWidth: 900, minHeight: 600)
-                .task { await store.bootstrap(forceDemo: CommandLine.arguments.contains("--demo")) }
+                .task {
+                    delegate.store = store
+                    store.onUnread = delegate.notify
+                    store.onRead = delegate.dismiss
+                    await store.bootstrap(forceDemo: CommandLine.arguments.contains("--demo"))
+                    delegate.openNotification()
+                }
+                .onChange(of: store.unreadCount, initial: true) { _, count in
+                    NSApp.dockTile.badgeLabel = count == 0 ? nil : String(count)
+                }
         }
         .defaultSize(width: 1160, height: 740)
         .windowStyle(.hiddenTitleBar)

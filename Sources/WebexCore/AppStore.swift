@@ -52,6 +52,9 @@ public final class AppStore {
 
     public private(set) var connectionStatus = ConnectionStatus.connecting
     public var errorBanner: String?
+    public var viewingMessages = true
+    @ObservationIgnored public var onUnread: ((Space) -> Void)?
+    @ObservationIgnored public var onRead: ((String) -> Void)?
 
     private var backend: any WebexBackend
     private(set) var cache: CacheStore
@@ -248,7 +251,7 @@ public final class AppStore {
             }
             guard let latest = await loadMessages(for: id),
                   var current = spaces.first(where: { $0.id == id }), latest.created > current.lastActivity else { return }
-            if !isReading(id) && latest.personId != me.id { current.unreadCount += 1 }
+            if latest.personId != me.id { received(in: &current) }
             current.lastActivity = latest.created
             upsertSpace(current)
         case .refresh:

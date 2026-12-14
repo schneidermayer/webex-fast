@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 import WebexCore
 
 struct AccountSheet: View {
@@ -7,6 +8,8 @@ struct AccountSheet: View {
     @AppStorage("appearance") private var appearance = "System"
     @AppStorage("compactSidebar") private var compact = false
     @AppStorage("demoDevices") private var demoDevices = false
+    @AppStorage("notifications") private var notifications = false
+    @State private var requesting = false
     @State private var token = ""
     @State private var connecting = false
 
@@ -34,6 +37,10 @@ struct AccountSheet: View {
                 ForEach(["System", "Light", "Dark"], id: \.self) { Text($0) }
             }.pickerStyle(.segmented)
             Toggle("Compact navigation", isOn: $compact)
+            if AppDelegate.bundled {
+                Toggle("Message notifications", isOn: Binding(get: { notifications }, set: setNotifications))
+                    .disabled(requesting)
+            }
             if store.mode == .demo {
                 Toggle("Use camera and microphone in new demo calls", isOn: $demoDevices)
             }
@@ -63,6 +70,25 @@ struct AccountSheet: View {
         .disabled(connecting)
         .padding(24)
         .frame(width: 440)
+    }
+
+    private func setNotifications(_ enabled: Bool) {
+        let center = UNUserNotificationCenter.current()
+        guard enabled else {
+            notifications = false
+            center.removeAllDeliveredNotifications()
+            return
+        }
+        requesting = true
+        Task {
+            defer { requesting = false }
+            do {
+                notifications = try await center.requestAuthorization(options: [.alert, .sound])
+                if !notifications { store.errorBanner = "Allow notifications in System Settings." }
+            } catch {
+                store.errorBanner = error.localizedDescription
+            }
+        }
     }
 }
 

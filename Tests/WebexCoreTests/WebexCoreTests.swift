@@ -293,6 +293,44 @@ struct WebexCoreTests {
     }
 
     @MainActor
+    @Test func unreadNotificationsRespectVisibilityMuteAndSender() async throws {
+        let store = AppStore()
+        await store.bootstrap(forceDemo: true)
+        let id = try #require(store.selectedSpaceId)
+        var alerts = [String]()
+        store.onUnread = { alerts.append($0.id) }
+        let count = store.unreadCount
+        func incoming(_ n: Int) async {
+            let post = Message(id: "post-\(n)", roomId: id, personId: "other", personName: "Elena",
+                               personEmail: "elena@example.org", text: "Hello")
+            await store.handle(.messageReceived(post))
+        }
+        await incoming(1)
+        #expect(alerts.isEmpty)
+        store.viewingMessages = false
+        await incoming(2)
+        #expect(store.unreadCount == count + 1)
+        store.updateDraft("Hello", for: id)
+        await store.submitComposer()
+        #expect(alerts == [id])
+        store.mute(id)
+        await incoming(3)
+        #expect(alerts == [id])
+        #expect(store.unreadCount == count)
+        #expect(store.selectedSpace?.unreadCount == 2)
+        store.markRead(id)
+        store.viewingMessages = true
+        store.mute(id)
+        let room = try #require(store.selectedSpace)
+        await store.startCall(in: room, video: false)
+        await incoming(4)
+        #expect(alerts == [id, id])
+        store.isCallMinimized = true
+        await incoming(5)
+        #expect(alerts == [id, id])
+    }
+
+    @MainActor
     @Test func navigationAndFiltering() async throws {
         let store = AppStore()
         await store.bootstrap(forceDemo: true)

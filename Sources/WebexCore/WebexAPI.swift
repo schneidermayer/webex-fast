@@ -294,6 +294,7 @@ private struct RoomDTO: Decodable {
     let type: String?
     let teamId: String?
     let lastActivity: String?
+    let created: String?
     let isLocked: Bool?
 
     var model: Space {
@@ -305,7 +306,7 @@ private struct RoomDTO: Decodable {
             title: title ?? "Untitled",
             kind: kind,
             teamId: teamId,
-            lastActivity: WebexDate.parse(lastActivity) ?? .now,
+            lastActivity: WebexDate.parse(lastActivity ?? created) ?? .distantPast,
             isLocked: isLocked ?? false
         )
     }

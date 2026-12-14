@@ -63,6 +63,7 @@ extension AppStore {
     public func mute(_ roomId: String) {
         muted.formSymmetricDifference([roomId])
         cache.mark("mute", id: roomId, enabled: muted.contains(roomId))
+        if muted.contains(roomId) { onRead?(roomId) }
     }
 
     func apply(_ rooms: [Space]) {
@@ -76,7 +77,7 @@ extension AppStore {
             space.unreadCount = old.unreadCount
             if room.lastActivity > old.lastActivity {
                 loaded.remove(room.id)
-                if !isReading(room.id) { space.unreadCount += 1 }
+                received(in: &space)
             }
             return space
         }
@@ -88,13 +89,21 @@ extension AppStore {
         if let id = selectedSpaceId, isReading(id) { markRead(id) }
     }
 
-    func isReading(_ id: String) -> Bool {
-        id == selectedSpaceId && (section == .messaging || section == .teams && selectedSpace?.kind == .channel) && (activeCall == nil || isCallMinimized)
+    private func isReading(_ id: String) -> Bool {
+        let chat = section == .messaging || section == .teams && selectedSpace?.kind == .channel
+        return viewingMessages && chat && selectedSpaceId == id && (activeCall == nil || isCallMinimized)
+    }
+
+    func received(in space: inout Space) {
+        guard !isReading(space.id) else { return }
+        space.unreadCount += 1
+        if connectionStatus != .connecting && !muted.contains(space.id) { onUnread?(space) }
     }
 
     public func markRead(_ id: String, unread: Bool = false) {
         guard let index = spaces.firstIndex(where: { $0.id == id }), (spaces[index].unreadCount > 0) != unread else { return }
         spaces[index].unreadCount = unread ? 1 : 0
+        if !unread { onRead?(id) }
         cache.saveSpaces([spaces[index]], replacingAll: false)
     }
 

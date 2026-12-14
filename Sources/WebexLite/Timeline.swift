@@ -4,6 +4,7 @@ import WebexCore
 struct Timeline: View {
     let store: AppStore
     let space: Space
+    @Environment(\.scenePhase) private var phase
     @State private var collapsed = Set<String>()
     @State private var deleting: Message?
 
@@ -68,6 +69,11 @@ struct Timeline: View {
                 if !Task.isCancelled { store.revealMessageId = nil }
             }
         }
+        .onChange(of: phase, initial: true) { _, phase in
+            store.viewingMessages = phase == .active
+            if phase == .active { store.markRead(space.id) }
+        }
+        .onDisappear { store.viewingMessages = false }
         .alert("Delete message?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                presenting: deleting) { message in
             Button("Delete", role: .destructive) { Task { await store.deleteMessage(message) } }

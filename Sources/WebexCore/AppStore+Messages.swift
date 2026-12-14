@@ -185,9 +185,7 @@ extension AppStore {
         cache.saveMessages([message])
 
         guard var space = spaces.first(where: { $0.id == roomId }) else { return }
-        if !isReading(roomId) && message.personId != me.id {
-            space.unreadCount += 1
-        }
+        if message.personId != me.id { received(in: &space) }
         space.lastActivity = max(space.lastActivity, message.created)
         upsertSpace(space)
     }
