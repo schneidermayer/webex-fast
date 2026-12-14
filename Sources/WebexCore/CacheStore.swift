@@ -191,20 +191,25 @@ public final class CacheStore: @unchecked Sendable {
         }
     }
 
-    public func loadMessages(roomId: String, before: Message? = nil, limit: Int = 200) -> [Message] {
+    public func loadMessages(roomId: String, before: Message? = nil, after: Message? = nil, limit: Int = 200) -> [Message] {
+        let pivot = before ?? after
+        let comparison = after == nil ? "<" : ">"
+        let order = after == nil ? "DESC" : "ASC"
+        let range = pivot == nil ? "" : "AND (created, id) \(comparison) (?2, ?3)"
         let sql = """
             SELECT id, room_id, parent_id, person_id, person_name, person_email, text, created, updated, files
-            FROM messages WHERE room_id = ?1 AND (?2 IS NULL OR (created, id) < (?2, ?3))
-            ORDER BY created DESC, id DESC LIMIT ?4
+            FROM messages WHERE room_id = ?1 \(range)
+            ORDER BY created \(order), id \(order) LIMIT ?4
             """
-        return rows(sql, bind: { stmt in
+        let page = rows(sql, bind: { stmt in
             bind(stmt, 1, roomId)
-            if let before {
-                sqlite3_bind_double(stmt, 2, before.created.timeIntervalSince1970)
-                bind(stmt, 3, before.id)
+            if let pivot {
+                sqlite3_bind_double(stmt, 2, pivot.created.timeIntervalSince1970)
+                bind(stmt, 3, pivot.id)
             }
             sqlite3_bind_int64(stmt, 4, Int64(limit))
-        }, read: readMessage).reversed()
+        }, read: readMessage)
+        return after == nil ? page.reversed() : page
     }
 
     func record(_ call: RecentCall) {

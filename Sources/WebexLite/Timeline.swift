@@ -8,11 +8,25 @@ struct Timeline: View {
     @State private var deleting: Message?
 
     var body: some View {
-        let threads = MessageThread.group(store.currentMessages)
+        let messages = store.history?.messages ?? store.currentMessages
+        let threads = MessageThread.group(messages)
+        if let page = store.history {
+            HStack(spacing: 10) {
+                Text("Cached history").foregroundStyle(.secondary)
+                Spacer()
+                Button("Earlier") { store.browse(around: messages.first) }
+                    .disabled(messages.first?.id == page.anchor)
+                Button("Later") { store.browse(around: messages.last) }
+                    .disabled(messages.last?.id == page.anchor)
+                Button("Jump to latest") { store.browse(around: nil) }
+                    .buttonStyle(PillStyle(selected: true))
+            }
+            .padding(.horizontal, 16).padding(.vertical, 6)
+        }
         ScrollViewReader { reader in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if store.canLoadEarlier {
+                    if store.history == nil && store.canLoadEarlier {
                         Button("Load earlier messages") {
                             let anchor = threads.first?.id
                             Task {
@@ -41,13 +55,13 @@ struct Timeline: View {
                     ContentUnavailableView("Start the conversation", systemImage: "bubble.left.and.bubble.right")
                 }
             }
-            .onChange(of: store.currentMessages.last?.id, initial: true) { _, last in
+            .onChange(of: messages.last?.id, initial: true) { _, last in
                 guard store.revealMessageId == nil, let last else { return }
                 reader.scrollTo(last, anchor: .bottom)
             }
             .task(id: store.revealMessageId) {
                 guard let id = store.revealMessageId else { return }
-                if let parent = store.currentMessages.first(where: { $0.id == id })?.parentId { collapsed.remove(parent) }
+                if let parent = messages.first(where: { $0.id == id })?.parentId { collapsed.remove(parent) }
                 await Task.yield()
                 reader.scrollTo(id, anchor: .center)
                 try? await Task.sleep(for: .seconds(2))

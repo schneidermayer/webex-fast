@@ -38,6 +38,7 @@ public final class AppStore {
     public var tab: SpaceTab = .all
     public var filter: SpaceFilter = .all
     public var revealMessageId: String?
+    public private(set) var history: (messages: [Message], anchor: String)?
     private struct Visit: Equatable {
         let section: NavSection
         let room: String?
@@ -72,7 +73,6 @@ public final class AppStore {
     public var incomingCall: CallSession?
     public private(set) var recentCalls: [RecentCall] = []
     public var isCallMinimized = false
-    public var searchQuery = ""
     public var searchResults: [Message] = []
     public private(set) var connectionStatus = ConnectionStatus.connecting
     public var errorBanner: String?
@@ -307,6 +307,7 @@ public final class AppStore {
             forward.removeAll()
         }
         section = destination.section
+        history = nil
         if activeCall != nil { isCallMinimized = true }
         guard section == .messaging || section == .teams else { return }
         let id = destination.room ?? selectedSpaceId
@@ -326,11 +327,22 @@ public final class AppStore {
         guard let space = spaces.first(where: { $0.id == message.roomId }) else { return }
         await selectSpace(space)
         guard selectedSpaceId == space.id else { return }
-        if !currentMessages.contains(where: { $0.id == message.id }) {
-            let recent = cache.loadMessages(roomId: space.id, before: message, limit: 20)
-            let ids = Set(currentMessages.map(\.id))
-            messagesBySpace[space.id] = (recent + [message]).filter { !ids.contains($0.id) } + currentMessages
+        if currentMessages.contains(where: { $0.id == message.id }) {
+            revealMessageId = message.id
+        } else {
+            browse(around: message)
         }
+    }
+
+    public func browse(around message: Message?) {
+        guard let message else {
+            history = nil
+            revealMessageId = nil
+            return
+        }
+        let older = cache.loadMessages(roomId: message.roomId, before: message, limit: 25)
+        let newer = cache.loadMessages(roomId: message.roomId, after: message, limit: 25)
+        history = (older + [message] + newer, message.id)
         revealMessageId = message.id
     }
 
@@ -412,6 +424,7 @@ public final class AppStore {
         guard let sent = await perform({
             try await $0.sendMessage(to: .space(roomId), text: text.trimmed, parentId: parent, file: file)
         }) else { return }
+        if selectedSpaceId == roomId { history = nil }
         appendMessage(sent)
         if drafts[roomId] == text { updateDraft("", for: roomId) }
         if file != nil && attachments[roomId] == file { attachments[roomId] = nil }
@@ -604,7 +617,6 @@ public final class AppStore {
     // MARK: - Search & Demo Helpers
 
     public func search(_ query: String, inRoomOnly: Bool = false) {
-        searchQuery = query
         guard !query.trimmed.isEmpty else { searchResults = []; return }
         let ids = Set(spaces.map(\.id))
         searchResults = cache.searchMessages(query: query, roomId: inRoomOnly ? selectedSpaceId : nil)
@@ -633,6 +645,7 @@ public final class AppStore {
         tab = .all
         filter = .all
         revealMessageId = nil
+        history = nil
         errorBanner = nil
         startingCall = false
         activeCall = nil
@@ -684,11 +697,14 @@ public final class AppStore {
         case .messageReceived(let msg):
             appendMessage(msg)
         case .messageUpdated(let msg):
+            if let index = history?.messages.firstIndex(where: { $0.id == msg.id }) { history?.messages[index] = msg }
             if let idx = messagesBySpace[msg.roomId]?.firstIndex(where: { $0.id == msg.id }) {
                 messagesBySpace[msg.roomId]?[idx] = msg
             }
             cache.saveMessages([msg])
         case .messageDeleted(let id, let roomId):
+            if history?.anchor == id { history = nil }
+            history?.messages.removeAll { $0.id == id }
             if replyingTo?.id == id { replyingTo = nil }
             if editingMessage?.id == id { beginEditing(nil) }
             messagesBySpace[roomId]?.removeAll { $0.id == id }

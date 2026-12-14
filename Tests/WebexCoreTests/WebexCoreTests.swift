@@ -364,6 +364,31 @@ struct WebexCoreTests {
     }
 
     @MainActor
+    @Test func remoteSearchHitsShowContiguousCachedHistory() async throws {
+        let demo = DemoBackend()
+        let store = AppStore(backend: demo)
+        for i in 1...245 {
+            _ = await demo.sendMessage(to: .space("dm-elena"), text: "Note \(i)", parentId: nil)
+        }
+        await store.bootstrap(forceDemo: true)
+        await store.loadMessages(for: "dm-elena", earlier: true)
+        await store.loadMessages(for: "dm-elena", earlier: true)
+        let hit = try #require(store.currentMessages.first { $0.text == "Note 50" })
+        let cache = try CacheStore()
+        cache.saveMessages(store.currentMessages)
+        let reopened = AppStore(backend: demo, cache: cache)
+        await reopened.bootstrap(forceDemo: true)
+        #expect(reopened.currentMessages.count == 100)
+        await reopened.reveal(hit)
+        #expect(reopened.history?.messages.map(\.text) == (25...75).map { "Note \($0)" })
+        reopened.browse(around: reopened.history?.messages.last)
+        #expect(reopened.history?.messages.map(\.text) == (50...100).map { "Note \($0)" })
+        reopened.browse(around: nil)
+        #expect(reopened.history == nil)
+        #expect(reopened.currentMessages.last?.text == "Note 245")
+    }
+
+    @MainActor
     @Test func editingPreservesDraftAndFailuresKeepText() async throws {
         let store = AppStore()
         await store.bootstrap(forceDemo: true)
