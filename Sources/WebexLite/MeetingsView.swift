@@ -86,8 +86,7 @@ struct MeetingsView: View {
             panels.meetingTarget = nil
         }
         .padding(22)
-        .alert("Delete meeting?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-               presenting: deleting) { meeting in
+        .alert("Delete meeting?", isPresented: $deleting.isPresent(), presenting: deleting) { meeting in
             Button("Delete", role: .destructive) { Task { await store.deleteMeeting(meeting) } }
             Button("Cancel", role: .cancel) {}
         } message: { Text($0.title) }
@@ -131,7 +130,7 @@ struct MeetingsView: View {
                 }
                 Button("Delete meeting…", role: .destructive) { deleting = meeting }
             } label: { Image(systemName: "ellipsis").frame(width: 24) }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .iconMenu()
         }
         .padding(.vertical, 13)
     }
@@ -200,7 +199,7 @@ struct NewMeetingSheet: View {
             if let editing {
                 title = editing.title
                 start = editing.start
-                duration = Int(editing.end.timeIntervalSince(editing.start) / 60)
+                duration = max(1, Int(editing.end.timeIntervalSince(editing.start) / 60))
             } else {
                 title = store.spaces.first { $0.id == roomId }?.title ?? ""
             }
@@ -217,16 +216,15 @@ struct JoinMeetingSheet: View {
 
     var body: some View {
         let url = URL(string: input.trimmed)
-        let number = input.filter { !$0.isWhitespace && $0 != "-" }
-        let numeric = !number.isEmpty && number.allSatisfy(\.isNumber)
-        let meeting = numeric ? store.meetings.first { $0.meetingNumber?.filter(\.isNumber) == number } : nil
+        let number = input.meetingDigits
+        let meeting = number.flatMap { digits in store.meetings.first { $0.meetingNumber?.filter(\.isNumber) == digits } }
         VStack(alignment: .leading, spacing: 16) {
             Text("Join a meeting").font(.title2.bold())
             TextField("Webex link or meeting number", text: $input)
                 .onChange(of: input) { password = ""; attempted = false }
             if let meeting {
                 Text(meeting.title).foregroundStyle(.secondary)
-            } else if store.mode == .live && numeric {
+            } else if store.mode == .live && number != nil {
                 SecureField("Meeting password (if required)", text: $password)
             }
             if attempted, let error = store.errorBanner { Text(error).foregroundStyle(.red) }
@@ -238,13 +236,13 @@ struct JoinMeetingSheet: View {
                         attempted = true
                         store.errorBanner = nil
                         if let meeting { await store.joinMeeting(meeting, video: true) }
-                        else if numeric { await store.joinMeeting(number: number, password: password) }
+                        else if let number { await store.joinMeeting(number: number, password: password) }
                         else if let url { store.joinLink(url) }
                         if store.activeCall != nil { dismiss() }
                     }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(!store.canStartCall || (!numeric && url?.isWebexMeeting != true))
+                .disabled(!store.canStartCall || (number == nil && url?.isWebexMeeting != true))
             }
         }
         .disabled(store.startingCall)

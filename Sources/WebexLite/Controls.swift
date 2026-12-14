@@ -124,3 +124,15 @@ func copyToClipboard(_ text: String) {
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(text, forType: .string)
 }
+
+extension Binding {
+    func isPresent<T: Sendable>() -> Binding<Bool> where Value == T? {
+        Binding<Bool>(get: { wrappedValue != nil }, set: { if !$0 { wrappedValue = nil } })
+    }
+}
+
+extension View {
+    func iconMenu() -> some View {
+        menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+    }
+}

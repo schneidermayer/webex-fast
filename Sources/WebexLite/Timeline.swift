@@ -74,11 +74,10 @@ struct Timeline: View {
             if phase == .active { store.markRead(space.id) }
         }
         .onDisappear { store.viewingMessages = false }
-        .alert("Delete message?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-               presenting: deleting) { message in
+        .alert("Delete message?", isPresented: $deleting.isPresent(), presenting: deleting) { message in
             Button("Delete", role: .destructive) { Task { await store.deleteMessage(message) } }
             Button("Cancel", role: .cancel) {}
-        } message: { Text($0.text.prefix(140)) }
+        } message: { Text($0.quoteText.prefix(140)) }
     }
 
     private func day(_ date: Date) -> some View {
@@ -117,7 +116,7 @@ struct Timeline: View {
                     }
                 }
                 Button(hidden ? label : "Collapse", systemImage: hidden ? "chevron.down" : "chevron.up") {
-                    collapsed.formSymmetricDifference([thread.id])
+                    collapsed.toggle(thread.id)
                 }
                 .accessibilityLabel(hidden ? label : "Collapse thread")
             }
@@ -179,7 +178,7 @@ private struct MessageRow: View {
                     }
                     IconButton(pinned ? "Unpin" : "Pin", pinned ? "pin.slash" : "pin", size: 26) { store.pin(message) }
                     Menu { actions } label: { Image(systemName: "ellipsis").frame(width: 26, height: 26) }
-                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                        .iconMenu()
                 }
                 .padding(2)
                 .background(.regularMaterial, in: Capsule())

@@ -10,11 +10,12 @@ struct MercuryClient: Sendable {
         while !Task.isCancelled {
             let socket = session.webSocketTask(with: url)
             socket.resume()
+            var connected = false
             do {
-                try await listen(socket, onEvent: onEvent)
+                try await listen(socket, connected: &connected, onEvent: onEvent)
             } catch {
                 try Task.checkCancellation()
-                failures += 1
+                failures = connected ? 1 : failures + 1
                 guard failures < 3 else { throw error }
                 onEvent(.connection(.reconnecting))
                 try await Task.sleep(for: .seconds(2 * failures))
@@ -42,7 +43,7 @@ struct MercuryClient: Sendable {
         return url
     }
 
-    private func listen(_ socket: URLSessionWebSocketTask, onEvent: @Sendable (WebexEvent) -> Void) async throws {
+    private func listen(_ socket: URLSessionWebSocketTask, connected: inout Bool, onEvent: @Sendable (WebexEvent) -> Void) async throws {
         var heartbeat: Task<Void, Never>?
         defer {
             heartbeat?.cancel()
@@ -51,7 +52,6 @@ struct MercuryClient: Sendable {
         try await socket.sendJSON([
             "id": UUID().uuidString, "type": "authorization", "data": ["token": "Bearer \(token)"],
         ])
-        var connected = false
         heartbeat = socket.pingAfterDelay()
         while !Task.isCancelled {
             let data: Data = switch try await socket.receive() {

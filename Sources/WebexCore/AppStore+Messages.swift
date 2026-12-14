@@ -2,8 +2,7 @@ import Foundation
 
 extension AppStore {
     public func pin(_ message: Message) {
-        pinned.formSymmetricDifference([message.id])
-        cache.mark("pin", id: message.id, enabled: pinned.contains(message.id))
+        cache.mark("pin", id: message.id, enabled: pinned.toggle(message.id))
     }
 
     public func pins(in roomId: String) -> [Message] {

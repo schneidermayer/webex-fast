@@ -31,7 +31,7 @@ struct DirectoryView: View {
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
-                    let rooms = store.spaces.filter { $0.kind == .direct }
+                    let rooms = calling ? [] : store.spaces.filter { $0.kind == .direct }
                     let people = calling ? [] : contacts(excluding: rooms)
                     if calling && !store.recentCalls.isEmpty {
                         HStack {
@@ -50,7 +50,7 @@ struct DirectoryView: View {
                     if !matchingRooms.isEmpty { Text(calling ? "Call a space" : "Direct messages").font(.headline) }
                     ForEach(matchingRooms) { room in
                         HStack(spacing: 12) {
-                            let peer = room.kind == .direct ? room.members.first { $0.id != store.me.id } : nil
+                            let peer = room.peer(for: store.me)
                             Avatar(name: room.title, status: peer?.status ?? .unknown, image: peer?.avatar)
                             Button(room.title) { Task { await store.selectSpace(room) } }.buttonStyle(.plain)
                             Spacer()

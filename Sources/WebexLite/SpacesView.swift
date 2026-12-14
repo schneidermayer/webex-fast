@@ -24,7 +24,7 @@ struct SpacesView: View {
                             .font(.system(size: 15))
                             .foregroundStyle(store.filter == .all ? Color.primary : .accentColor)
                     }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .iconMenu()
                     .help("Filter spaces")
                 }
                 CreateMenu(includeMeetings: false)
@@ -119,7 +119,7 @@ struct SpacesView: View {
         ForEach(store.teams) { team in
             let closed = collapsedTeams.contains(team.id)
             HStack {
-                Button { collapsedTeams.formSymmetricDifference([team.id]) } label: {
+                Button { collapsedTeams.toggle(team.id) } label: {
                     HStack {
                         Image(systemName: closed ? "chevron.right" : "chevron.down").font(.caption)
                         Text(team.name).fontWeight(.semibold).lineLimit(1)
@@ -140,7 +140,7 @@ struct SpacesView: View {
     }
 
     private func row(_ space: Space) -> some View {
-        let peer = space.kind == .direct ? space.members.first { $0.id != store.me.id } : nil
+        let peer = space.peer(for: store.me)
         let status = peer?.status ?? .unknown
         let team = space.teamId.flatMap { id in store.teams.first { $0.id == id }?.name }
         let muted = store.muted.contains(space.id)

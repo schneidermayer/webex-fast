@@ -135,8 +135,8 @@ public final class CacheStore: @unchecked Sendable {
     }
 
     private static let spaceColumns = """
-        id, title, kind, team_id, last_activity, unread_count, is_locked, members_json,
-        public_description, is_read_only, announcement_only
+        id, title, kind, team_id, last_activity, unread_count, is_locked, is_read_only,
+        announcement_only, public_description, members_json
         """
 
     public func saveSpaces(_ spaces: [Space], replacingAll: Bool = true) {
@@ -152,11 +152,11 @@ public final class CacheStore: @unchecked Sendable {
             sqlite3_bind_double(stmt, 5, space.lastActivity.timeIntervalSince1970)
             sqlite3_bind_int(stmt, 6, Int32(space.unreadCount))
             sqlite3_bind_int(stmt, 7, space.isLocked ? 1 : 0)
+            sqlite3_bind_int(stmt, 8, space.isReadOnly ? 1 : 0)
+            sqlite3_bind_int(stmt, 9, space.isAnnouncementOnly ? 1 : 0)
+            bind(stmt, 10, space.publicDescription)
             let members = try encoder.encode(space.members)
-            bind(stmt, 8, String(decoding: members, as: UTF8.self))
-            bind(stmt, 9, space.publicDescription)
-            sqlite3_bind_int(stmt, 10, space.isReadOnly ? 1 : 0)
-            sqlite3_bind_int(stmt, 11, space.isAnnouncementOnly ? 1 : 0)
+            bind(stmt, 11, String(decoding: members, as: UTF8.self))
         }
     }
 
@@ -167,7 +167,7 @@ public final class CacheStore: @unchecked Sendable {
     public func loadSpaces() -> [Space] {
         let sql = "SELECT \(Self.spaceColumns) FROM spaces ORDER BY last_activity DESC"
         return rows(sql) { stmt in
-            let members = Data(colText(stmt, 7).utf8)
+            let members = Data(colText(stmt, 10).utf8)
             return Space(
                 id: colText(stmt, 0),
                 title: colText(stmt, 1),
@@ -176,9 +176,9 @@ public final class CacheStore: @unchecked Sendable {
                 lastActivity: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 4)),
                 unreadCount: Int(sqlite3_column_int(stmt, 5)),
                 isLocked: sqlite3_column_int(stmt, 6) != 0,
-                isReadOnly: sqlite3_column_int(stmt, 9) != 0,
-                isAnnouncementOnly: sqlite3_column_int(stmt, 10) != 0,
-                publicDescription: colOptionalText(stmt, 8),
+                isReadOnly: sqlite3_column_int(stmt, 7) != 0,
+                isAnnouncementOnly: sqlite3_column_int(stmt, 8) != 0,
+                publicDescription: colOptionalText(stmt, 9),
                 members: (try? decoder.decode([Person].self, from: members)) ?? []
             )
         }
@@ -188,7 +188,7 @@ public final class CacheStore: @unchecked Sendable {
         guard !messages.isEmpty else { return }
         let sql = """
             INSERT OR REPLACE INTO messages
-            (id, room_id, parent_id, person_id, person_name, person_email, text, created, updated, files)
+            (id, room_id, parent_id, person_id, person_name, person_email, text, files, created, updated)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """
         save(messages, sql: sql) { stmt, message in
@@ -199,18 +199,18 @@ public final class CacheStore: @unchecked Sendable {
             bind(stmt, 5, message.personName)
             bind(stmt, 6, message.personEmail)
             bind(stmt, 7, message.text)
-            sqlite3_bind_double(stmt, 8, message.created.timeIntervalSince1970)
+            bind(stmt, 8, message.files.isEmpty ? nil : try String(decoding: encoder.encode(message.files), as: UTF8.self))
+            sqlite3_bind_double(stmt, 9, message.created.timeIntervalSince1970)
             if let updated = message.updated {
-                sqlite3_bind_double(stmt, 9, updated.timeIntervalSince1970)
+                sqlite3_bind_double(stmt, 10, updated.timeIntervalSince1970)
             } else {
-                sqlite3_bind_null(stmt, 9)
+                sqlite3_bind_null(stmt, 10)
             }
-            bind(stmt, 10, message.files.isEmpty ? nil : try String(decoding: encoder.encode(message.files), as: UTF8.self))
         }
     }
 
     private static let messageColumns = """
-        m.id, m.room_id, m.parent_id, m.person_id, m.person_name, m.person_email, m.text, m.created, m.updated, m.files
+        m.id, m.room_id, m.parent_id, m.person_id, m.person_name, m.person_email, m.text, m.files, m.created, m.updated
         """
 
     public func loadMessages(roomId: String, before: Message? = nil, after: Message? = nil, limit: Int = 200) -> [Message] {
@@ -241,7 +241,7 @@ public final class CacheStore: @unchecked Sendable {
     func recentCalls() -> [RecentCall] {
         rows("SELECT payload FROM calls ORDER BY rowid DESC") {
             try? decoder.decode(RecentCall.self, from: Data(colText($0, 0).utf8))
-        }.compactMap { $0 }
+        }.compactMap(\.self)
     }
 
     func clearCalls() { executeBound("DELETE FROM calls") }
@@ -321,15 +321,15 @@ public final class CacheStore: @unchecked Sendable {
             personName: colText(stmt, 4),
             personEmail: colText(stmt, 5),
             text: colText(stmt, 6),
-            files: colOptionalText(stmt, 9).flatMap { try? decoder.decode([URL].self, from: Data($0.utf8)) } ?? [],
-            created: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 7)),
-            updated: sqlite3_column_type(stmt, 8) == SQLITE_NULL ? nil : Date(timeIntervalSince1970: sqlite3_column_double(stmt, 8))
+            files: colOptionalText(stmt, 7).flatMap { try? decoder.decode([URL].self, from: Data($0.utf8)) } ?? [],
+            created: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 8)),
+            updated: sqlite3_column_type(stmt, 9) == SQLITE_NULL ? nil : Date(timeIntervalSince1970: sqlite3_column_double(stmt, 9))
         )
     }
 
     public func saveMeetings(_ meetings: [Meeting]) {
         let sql = """
-            INSERT INTO meetings (id, title, start_ts, end_ts, host_name, web_link, sip_address, meeting_number, state, room_id)
+            INSERT INTO meetings (id, title, start_ts, end_ts, host_name, web_link, sip_address, meeting_number, room_id, state)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """
         save(meetings, clearing: "meetings", sql: sql) { stmt, meeting in
@@ -341,14 +341,14 @@ public final class CacheStore: @unchecked Sendable {
             bind(stmt, 6, meeting.webLink?.absoluteString)
             bind(stmt, 7, meeting.sipAddress)
             bind(stmt, 8, meeting.meetingNumber)
-            bind(stmt, 9, meeting.state.rawValue)
-            bind(stmt, 10, meeting.roomId)
+            bind(stmt, 9, meeting.roomId)
+            bind(stmt, 10, meeting.state.rawValue)
         }
     }
 
     public func loadMeetings() -> [Meeting] {
         let sql = """
-            SELECT id, title, start_ts, end_ts, host_name, web_link, sip_address, meeting_number, state, room_id
+            SELECT id, title, start_ts, end_ts, host_name, web_link, sip_address, meeting_number, room_id, state
             FROM meetings ORDER BY start_ts
             """
         return rows(sql) { stmt in
@@ -361,8 +361,8 @@ public final class CacheStore: @unchecked Sendable {
                 webLink: colOptionalText(stmt, 5).flatMap(URL.init(string:)),
                 sipAddress: colOptionalText(stmt, 6),
                 meetingNumber: colOptionalText(stmt, 7),
-                roomId: colOptionalText(stmt, 9),
-                state: MeetingState(rawValue: colText(stmt, 8)) ?? .scheduled
+                roomId: colOptionalText(stmt, 8),
+                state: MeetingState(rawValue: colText(stmt, 9)) ?? .scheduled
             )
         }
     }

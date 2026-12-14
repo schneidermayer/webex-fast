@@ -65,14 +65,13 @@ extension AppStore {
     }
 
     public func favorite(_ roomId: String) {
-        favorites.formSymmetricDifference([roomId])
-        cache.mark("favorite", id: roomId, enabled: favorites.contains(roomId))
+        cache.mark("favorite", id: roomId, enabled: favorites.toggle(roomId))
     }
 
     public func mute(_ roomId: String) {
-        muted.formSymmetricDifference([roomId])
-        cache.mark("mute", id: roomId, enabled: muted.contains(roomId))
-        if muted.contains(roomId) { onRead?(roomId) }
+        let isMuted = muted.toggle(roomId)
+        cache.mark("mute", id: roomId, enabled: isMuted)
+        if isMuted { onRead?(roomId) }
     }
 
     func apply(_ rooms: [Space]) {

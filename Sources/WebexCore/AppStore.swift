@@ -85,7 +85,7 @@ public final class AppStore {
             return
         }
         hasKeychainToken = environment == nil
-        guard await !connectLive(token: token, persistToken: false) else { return }
+        if await connectLive(token: token, persistToken: false) { return }
         let failure = errorBanner
         await startSession()
         errorBanner = failure

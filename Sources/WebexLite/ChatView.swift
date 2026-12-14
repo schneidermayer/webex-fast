@@ -22,7 +22,7 @@ struct ChatView: View {
     private var muted: Bool { store.muted.contains(space.id) }
     private var subtitle: String {
         if space.kind == .direct {
-            guard let peer = space.members.first(where: { $0.id != store.me.id }) else { return "Direct message" }
+            guard let peer = space.peer(for: store.me) else { return "Direct message" }
             return peer.status == .unknown ? peer.email : peer.status.label
         }
         let team = store.teams.first { $0.id == space.teamId }?.name
@@ -120,7 +120,7 @@ struct ChatView: View {
             } label: {
                 Image(systemName: "gearshape").font(.system(size: 15)).frame(width: 25)
             }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Space settings")
+            .iconMenu().help("Space settings")
         }
         .padding(.horizontal, 15)
         .padding(.top, 9)
@@ -143,7 +143,7 @@ struct ChatView: View {
                             } label: {
                                 VStack(alignment: .leading) {
                                     Text(message.personName).font(.callout).foregroundStyle(.secondary)
-                                    Text(message.text.isEmpty ? "File" : message.text).lineLimit(2)
+                                    Text(message.quoteText).lineLimit(2)
                                 }
                             }.buttonStyle(.plain)
                             Spacer()

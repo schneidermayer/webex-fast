@@ -55,8 +55,7 @@ extension AppStore {
     }
 
     public func joinMeeting(number: String, password: String = "") async {
-        let digits = number.filter { !$0.isWhitespace && $0 != "-" }
-        guard !digits.isEmpty, digits.allSatisfy(\.isNumber) else { return }
+        guard let digits = number.meetingDigits else { return }
         await start { try await $0.joinMeeting(number: digits, password: password) }
     }
 

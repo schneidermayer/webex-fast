@@ -49,10 +49,9 @@ struct SearchPanel: View {
                         .onChange(of: query, refresh)
                         .onChange(of: panels.searchRoom, refresh)
                         .onSubmit {
-                            let current = results
-                            if current.indices.contains(index) { select(current[index]) }
+                            if hits.indices.contains(index) { select(hits[index]) }
                         }
-                        .onKeyPress(.downArrow) { index = min(index + 1, max(results.count - 1, 0)); return .handled }
+                        .onKeyPress(.downArrow) { index = min(index + 1, max(hits.count - 1, 0)); return .handled }
                         .onKeyPress(.upArrow) { index = max(index - 1, 0); return .handled }
                     Button("Esc") { close() }.buttonStyle(.borderless).keyboardShortcut(.cancelAction)
                 }.padding(16)
@@ -103,7 +102,7 @@ struct SearchPanel: View {
             VStack(alignment: .leading) {
                 Text("\(message.personName) · \(store.spaces.first { $0.id == message.roomId }?.title ?? "")")
                     .font(.caption).foregroundStyle(.secondary)
-                Text(message.text).lineLimit(1)
+                Text(message.quoteText).lineLimit(1)
             }
         case .meeting(let meeting):
             Image(systemName: "video").frame(width: 30)

@@ -55,8 +55,7 @@ struct PeopleView: View {
         }
         .padding(20)
         .alert(removing?.id == store.me.id ? "Leave space?" : "Remove from space?",
-               isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-               presenting: removing) { person in
+               isPresented: $removing.isPresent(), presenting: removing) { person in
             Button(person.id == store.me.id ? "Leave" : "Remove", role: .destructive) {
                 Task { await store.remove(person, from: space.id) }
             }

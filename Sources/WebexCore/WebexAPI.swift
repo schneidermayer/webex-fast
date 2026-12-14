@@ -120,10 +120,7 @@ public final class WebexAPI: WebexBackend {
         }
         var request = URLRequest(url: url)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let (file, response) = try await session.download(for: request)
-        defer { try? FileManager.default.removeItem(at: file) }
-        let data = try Data(contentsOf: file, options: .mappedIfSafe)
-        let http = try checked(response, data: data)
+        let (data, http) = try await send(request)
         return Download(name: http.suggestedFilename ?? "Attachment", data: data)
     }
 
@@ -178,18 +175,13 @@ public final class WebexAPI: WebexBackend {
         let dto: MeetingDTO = try await request("POST", path: "meetings", body: [
             "roomId": space.id, "adhoc": true, "title": space.title,
         ])
-        var call = try await joinMeeting(dto.model, video: video)
-        call.title = space.title
-        call.spaceId = space.id
-        call.meetingId = nil
-        call.kind = video ? .video : .audio
-        return call
+        let url = try await joinURL(for: dto.model)
+        return CallSession(title: space.title, spaceId: space.id, kind: video ? .video : .audio,
+                           webLink: url, isVideoOn: video)
     }
 
     public func joinMeeting(_ meeting: Meeting, video: Bool) async throws -> CallSession {
-        let url: URL
-        if let link = meeting.webLink, link.isWebexMeeting { url = link }
-        else { url = try await joinURL(["meetingId": meeting.id]) }
+        let url = try await joinURL(for: meeting)
         return CallSession(title: meeting.title, spaceId: meeting.roomId, meetingId: meeting.id,
                            kind: .meeting, webLink: url, isVideoOn: video)
     }
@@ -199,6 +191,11 @@ public final class WebexAPI: WebexBackend {
         if !password.isEmpty { fields["password"] = password }
         let url = try await joinURL(fields)
         return CallSession(title: "Webex meeting", kind: .meeting, webLink: url, isVideoOn: true)
+    }
+
+    private func joinURL(for meeting: Meeting) async throws -> URL {
+        if let link = meeting.webLink, link.isWebexMeeting { return link }
+        return try await joinURL(["meetingId": meeting.id])
     }
 
     private func joinURL(_ fields: [String: String]) async throws -> URL {

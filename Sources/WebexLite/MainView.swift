@@ -233,9 +233,7 @@ struct CreateMenu: View {
                 .frame(width: 25, height: 25)
                 .overlay(Circle().stroke(.primary.opacity(0.35)))
         }
-        .menuIndicator(.hidden)
-        .menuStyle(.borderlessButton)
-        .fixedSize()
+        .iconMenu()
         .help("Add")
     }
 }

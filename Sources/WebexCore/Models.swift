@@ -11,6 +11,20 @@ public extension String {
     var initials: String {
         String(split(separator: " ").prefix(2).compactMap(\.first)).uppercased()
     }
+
+    var meetingDigits: String? {
+        let digits = filter { !$0.isWhitespace && $0 != "-" }
+        return !digits.isEmpty && digits.allSatisfy(\.isNumber) ? digits : nil
+    }
+}
+
+public extension Set {
+    @discardableResult
+    mutating func toggle(_ element: Element) -> Bool {
+        if insert(element).inserted { return true }
+        remove(element)
+        return false
+    }
 }
 
 public enum PresenceStatus: String, Sendable, Codable {
@@ -99,6 +113,10 @@ public struct Space: Identifiable, Hashable, Sendable, Codable {
 
     public func canPost(as person: Person) -> Bool {
         !isReadOnly && (!isAnnouncementOnly || isModerator(person))
+    }
+
+    public func peer(for person: Person) -> Person? {
+        kind == .direct ? members.first { $0.id != person.id } : nil
     }
 }
 
@@ -280,8 +298,6 @@ public struct CallParticipant: Identifiable, Hashable, Sendable, Codable {
     public var isVideoOn: Bool
     public var isSpeaking: Bool
     public var isScreenSharing: Bool
-
-    public var initials: String { name.initials }
 
     public init(
         id: String,

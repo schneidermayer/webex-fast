@@ -28,7 +28,7 @@ struct Composer: View {
             if let message = store.editingMessage ?? store.replyingTo {
                 HStack {
                     Image(systemName: editing ? "pencil" : "arrowshape.turn.up.left")
-                    Text(editing ? "Editing message" : "\(message.personName) · \(message.text)").lineLimit(1)
+                    Text(editing ? "Editing message" : "\(message.personName) · \(message.quoteText)").lineLimit(1)
                     Spacer()
                     IconButton("Cancel", "xmark", size: 21, action: cancel)
                 }
@@ -122,7 +122,7 @@ struct Composer: View {
             } label: {
                 Image(systemName: "textformat").font(.system(size: 15)).frame(width: 27)
             }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Format selected text")
+            .iconMenu().help("Format selected text")
             IconButton("Emoji", "face.smiling") {
                 focused = true
                 NSApp.orderFrontCharacterPalette(nil)
