@@ -51,8 +51,8 @@ public final class AppStore {
     public var me = Person(id: "u-local", displayName: "Local User", email: "")
     public var teams: [Team] = []
     public var spaces: [Space] = []
-    public var selectedSpaceId: String?
-    public var messagesBySpace: [String: [Message]] = [:]
+    public private(set) var selectedSpaceId: String?
+    public private(set) var currentMessages: [Message] = []
     public var drafts: [String: String] = [:]
     public var replyingTo: Message?
     public private(set) var editingMessage: Message?
@@ -60,7 +60,7 @@ public final class AppStore {
     public var attachments: [String: URL] = [:]
     public private(set) var sending = Set<String>()
     public private(set) var loading = Set<String>()
-    private var hasEarlier = Set<String>()
+    public private(set) var canLoadEarlier = false
     private var loaded = Set<String>()
     private static let pageSize = 100
     public private(set) var favorites = Set<String>()
@@ -94,16 +94,6 @@ public final class AppStore {
 
     public var selectedSpace: Space? {
         spaces.first { $0.id == selectedSpaceId }
-    }
-
-    public var canLoadEarlier: Bool {
-        guard let id = selectedSpaceId else { return false }
-        return hasEarlier.contains(id)
-    }
-
-    public var currentMessages: [Message] {
-        guard let id = selectedSpaceId else { return [] }
-        return messagesBySpace[id] ?? []
     }
 
     public var matchingSpaces: [Space] {
@@ -267,7 +257,7 @@ public final class AppStore {
             spaces = refreshed
             cache.saveSpaces(spaces)
         }
-        if selectedSpace == nil { selectedSpaceId = spaces.first?.id }
+        if selectedSpace == nil { openRoom(spaces.first?.id) }
         if let id = selectedSpaceId, isReading(id) { markRead(id) }
     }
 
@@ -313,14 +303,19 @@ public final class AppStore {
         let id = destination.room ?? selectedSpaceId
         let available = section == .teams ? spaces.filter { $0.kind == .channel } : spaces
         guard let room = available.first(where: { $0.id == id }) ?? available.first else { return }
-        if selectedSpaceId != room.id {
-            selectedSpaceId = room.id
-            beginEditing(nil)
-            revealMessageId = nil
-        }
+        if selectedSpaceId != room.id { openRoom(room.id) }
         if tab != .all && (tab == .direct) != (room.kind == .direct) { tab = .all }
         markRead(room.id)
         if !loaded.contains(room.id) { await loadMessages(for: room.id) }
+    }
+
+    private func openRoom(_ id: String?) {
+        selectedSpaceId = id
+        beginEditing(nil)
+        revealMessageId = nil
+        history = nil
+        currentMessages = id.map { cache.loadMessages(roomId: $0, limit: Self.pageSize) } ?? []
+        canLoadEarlier = currentMessages.count == Self.pageSize
     }
 
     public func reveal(_ message: Message) async {
@@ -346,45 +341,47 @@ public final class AppStore {
         revealMessageId = message.id
     }
 
-    public func loadMessages(for roomId: String, earlier: Bool = false) async {
-        guard loading.insert(roomId).inserted else { return }
+    @discardableResult
+    public func loadMessages(for roomId: String, earlier: Bool = false) async -> Message? {
+        guard !earlier || selectedSpaceId == roomId, loading.insert(roomId).inserted else { return nil }
         let session = cache
         defer { if session === cache { loading.remove(roomId) } }
-        if messagesBySpace[roomId] == nil {
-            messagesBySpace[roomId] = cache.loadMessages(roomId: roomId, limit: Self.pageSize)
-        }
-        let previous = messagesBySpace[roomId] ?? []
+
+        let previous = selectedSpaceId == roomId ? currentMessages : cache.loadMessages(roomId: roomId, limit: Self.pageSize)
         let before = earlier ? previous.first : nil
         let page = connectionStatus == .offline ? nil : await perform {
             try await $0.listMessages(roomId: roomId, before: before?.id, max: Self.pageSize)
         }
-        guard session === cache else { return }
-        let batch = page ?? cache.loadMessages(roomId: roomId, before: before, limit: Self.pageSize)
-        if batch.count == Self.pageSize { hasEarlier.insert(roomId) } else { hasEarlier.remove(roomId) }
-        if page != nil { loaded.insert(roomId) }
+        guard session === cache else { return nil }
 
-        let current = messagesBySpace[roomId] ?? []
         if earlier {
-            let ids = Set(current.map(\.id))
-            let older = batch.filter { !ids.contains($0.id) }
-            messagesBySpace[roomId] = older + current
-            if page != nil { cache.saveMessages(older) }
-            return
+            let batch = page ?? cache.loadMessages(roomId: roomId, before: before, limit: Self.pageSize)
+            if page != nil { cache.saveMessages(batch) }
+            guard selectedSpaceId == roomId, currentMessages.first?.id == before?.id else { return nil }
+            let ids = Set(currentMessages.map(\.id))
+            currentMessages.insert(contentsOf: batch.filter { !ids.contains($0.id) }, at: 0)
+            canLoadEarlier = batch.count == Self.pageSize
+            return nil
         }
-        guard page != nil, batch != current else { return }
 
-        let old = Dictionary(uniqueKeysWithValues: previous.map { ($0.id, $0) })
-        let ids = Set(batch.map(\.id))
-        let oldest = batch.count == Self.pageSize ? batch.first?.created : nil
-        var merged = current.filter { message in
-            if ids.contains(message.id) { return false }
-            if old[message.id] == nil || message.created < (oldest ?? .distantPast) { return true }
-            cache.deleteMessage(id: message.id)
-            return false
+        guard let page else { return nil }
+        loaded.insert(roomId)
+        if selectedSpaceId == roomId && currentMessages.count <= Self.pageSize {
+            canLoadEarlier = page.count == Self.pageSize
         }
-        merged += batch
-        messagesBySpace[roomId] = merged.sorted { $0.created < $1.created }
-        cache.saveMessages(batch.filter { old[$0.id] != $0 })
+        guard previous != page else { return page.last }
+        let ids = Set(page.map(\.id))
+        let oldest = page.count == Self.pageSize ? page.first?.created : nil
+        for message in previous where message.created > (oldest ?? .distantPast) && !ids.contains(message.id) {
+            removeMessage(message.id, from: roomId)
+        }
+        let old = Dictionary(uniqueKeysWithValues: previous.map { ($0.id, $0) })
+        cache.saveMessages(page.filter { old[$0.id] != $0 })
+        if selectedSpaceId == roomId {
+            let kept = currentMessages.filter { !ids.contains($0.id) }
+            currentMessages = kept.isEmpty ? page : (kept + page).sorted { $0.created < $1.created }
+        }
+        return page.last
     }
 
     public func updateDraft(_ text: String, for roomId: String) {
@@ -436,8 +433,8 @@ public final class AppStore {
         guard message.personId == me.id, !newText.trimmed.isEmpty, let updated = await perform({
             try await $0.editMessage(id: message.id, roomId: message.roomId, text: newText)
         }) else { return false }
-        if let index = messagesBySpace[message.roomId]?.firstIndex(where: { $0.id == message.id }) {
-            messagesBySpace[message.roomId]?[index] = updated
+        if let index = currentMessages.firstIndex(where: { $0.id == message.id }) {
+            currentMessages[index] = updated
         }
         if let index = history?.messages.firstIndex(where: { $0.id == message.id }) { history?.messages[index] = updated }
         if let index = searchResults.firstIndex(where: { $0.id == message.id }) { searchResults[index] = updated }
@@ -458,7 +455,7 @@ public final class AppStore {
         searchResults.removeAll { $0.id == id }
         if replyingTo?.id == id { replyingTo = nil }
         if editingMessage?.id == id { beginEditing(nil) }
-        messagesBySpace[roomId]?.removeAll { $0.id == id }
+        if roomId == selectedSpaceId { currentMessages.removeAll { $0.id == id } }
         if pinned.remove(id) != nil { cache.mark("pin", id: id, enabled: false) }
         cache.deleteMessage(id: id)
     }
@@ -513,6 +510,7 @@ public final class AppStore {
         else { return false }
         let session = cache
         upsertSpace(space)
+        loaded.insert(space.id)
         await selectSpace(space)
         if session === cache && !email.isEmpty { await invite(email, to: space.id) }
         return true
@@ -662,23 +660,16 @@ public final class AppStore {
         section = .messaging
         tab = .all
         filter = .all
-        revealMessageId = nil
-        history = nil
         errorBanner = nil
         startingCall = false
         activeCall = nil
         incomingCall = nil
         isCallMinimized = false
-        editingMessage = nil
-        replyingTo = nil
-        messagesBySpace = [:]
         attachments = [:]
         loading = []
         sending = []
         loaded = []
-        hasEarlier = []
-        editText = ""
-        search("")
+        searchResults = []
         teams = cache.loadTeams()
         spaces = cache.loadSpaces()
         meetings = cache.loadMeetings()
@@ -687,13 +678,13 @@ public final class AppStore {
         favorites = cache.marks("favorite")
         muted = cache.marks("mute")
         pinned = cache.marks("pin")
-        selectedSpaceId = spaces.first?.id
-        if let id = selectedSpaceId {
-            let messages = cache.loadMessages(roomId: id, limit: Self.pageSize)
-            messagesBySpace[id] = messages
-            if messages.count == Self.pageSize { hasEarlier.insert(id) }
-        }
         let session = cache
+        if let demo = backend as? DemoBackend, spaces.isEmpty {
+            let messages = await demo.allMessages
+            guard cache === session else { return }
+            cache.saveMessages(messages)
+        }
+        openRoom(spaces.first?.id)
         if let user, offline {
             me = user
         } else {
@@ -726,15 +717,13 @@ public final class AppStore {
             }
             if let message {
                 let key = id.webexMessageId(message)
-                guard messagesBySpace[id]?.contains(where: { $0.id == key }) != true else { return }
+                guard !cache.containsMessage(key) else { return }
                 if let post = await perform({ try await $0.message(id: key, roomId: id) }) {
                     appendMessage(post)
                 }
                 return
             }
-            let session = cache
-            await loadMessages(for: id)
-            guard session === cache, let latest = messagesBySpace[id]?.last,
+            guard let latest = await loadMessages(for: id),
                   var current = spaces.first(where: { $0.id == id }), latest.created > current.lastActivity else { return }
             if !isReading(id) && latest.personId != me.id { current.unreadCount += 1 }
             current.lastActivity = latest.created
@@ -764,15 +753,17 @@ public final class AppStore {
 
     private func appendMessage(_ message: Message) {
         let roomId = message.roomId
-        guard messagesBySpace[roomId]?.contains(where: { $0.id == message.id }) != true else { return }
-        messagesBySpace[roomId, default: []].append(message)
+        if roomId == selectedSpaceId {
+            guard !currentMessages.contains(where: { $0.id == message.id }) else { return }
+            currentMessages.append(message)
+        }
         cache.saveMessages([message])
 
         guard var space = spaces.first(where: { $0.id == roomId }) else { return }
         if !isReading(roomId) && message.personId != me.id {
             space.unreadCount += 1
         }
-        space.lastActivity = message.created
+        space.lastActivity = max(space.lastActivity, message.created)
         upsertSpace(space)
     }
 

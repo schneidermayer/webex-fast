@@ -144,7 +144,8 @@ struct WebexCoreTests {
         store.updateDraft("Unsent", for: roomId)
         await store.switchToDemo()
         #expect(store.replyingTo == nil)
-        #expect(store.messagesBySpace[roomId] == nil)
+        #expect(store.selectedSpaceId != roomId)
+        #expect(!store.currentMessages.contains { $0.roomId == roomId })
         #expect(store.drafts.isEmpty)
         #expect(store.searchResults.isEmpty)
     }
@@ -251,6 +252,30 @@ struct WebexCoreTests {
         await reopened.switchToDemo()
         #expect(reopened.favorites.isEmpty)
         #expect(reopened.muted.isEmpty)
+    }
+
+    @MainActor
+    @Test func cacheBackedSpaceSwitchAndRefresh() async throws {
+        let demo = DemoBackend()
+        let store = AppStore(backend: demo)
+        await store.bootstrap(forceDemo: true)
+        let first = try #require(store.selectedSpace)
+        let other = try #require(store.spaces.first { $0.id != first.id })
+        let text = try #require(await demo.listMessages(roomId: other.id).first?.text)
+        store.search(text)
+        #expect(store.searchResults.first?.roomId == other.id)
+        let message = try #require(store.currentMessages.first)
+        store.pin(message)
+        await store.selectSpace(other)
+        #expect(store.currentMessages.allSatisfy { $0.roomId == other.id })
+        try await demo.deleteMessage(id: message.id, roomId: first.id)
+        await store.selectSpace(first)
+        #expect(store.currentMessages.first?.id == message.id)
+        await store.loadMessages(for: first.id)
+        #expect(!store.currentMessages.contains { $0.id == message.id })
+        #expect(store.pins(in: first.id).isEmpty)
+        store.search(message.text)
+        #expect(!store.searchResults.contains { $0.id == message.id })
     }
 
     @MainActor

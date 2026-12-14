@@ -243,6 +243,10 @@ public final class CacheStore: @unchecked Sendable {
         return rows(sql, bind: { bind($0, 1, roomId) }, read: readMessage)
     }
 
+    func containsMessage(_ id: String) -> Bool {
+        !rows("SELECT 1 FROM messages WHERE id = ?", bind: { bind($0, 1, id) }) { _ in true }.isEmpty
+    }
+
     public func deleteMessage(id: String) {
         executeBound("DELETE FROM messages WHERE id = ?", id)
     }

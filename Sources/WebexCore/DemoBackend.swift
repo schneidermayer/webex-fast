@@ -94,6 +94,8 @@ public actor DemoBackend: WebexBackend {
         ]
     }
 
+    var allMessages: [Message] { messages.values.flatMap { $0 } }
+
     public func me() async throws -> Person { currentUser }
     public func listTeams() async throws -> [Team] { teams }
     public func listSpaces() async throws -> [Space] { spaces.sorted { $0.lastActivity > $1.lastActivity } }
