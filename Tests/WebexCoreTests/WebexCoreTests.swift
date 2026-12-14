@@ -281,6 +281,24 @@ struct WebexCoreTests {
     }
 
     @MainActor
+    @Test func contentIncludesOlderPagesAndDeduplicatesLinks() async throws {
+        let store = AppStore()
+        await store.bootstrap(forceDemo: true)
+        let id = try #require(store.selectedSpaceId)
+        let original = await store.sharedContent(in: id)
+        #expect(original.files.count == 1)
+        let link = try #require(original.links.first)
+        let item = Message(id: "old", roomId: id, personId: "person", personName: "Sender", personEmail: "",
+                           text: "See \(link) and [docs](https://example.org/docs) or mailto:hello@example.org",
+                           files: [URL(filePath: "/tmp/example.txt")], created: .distantPast)
+        store.cache.saveMessages([item])
+        let content = await store.sharedContent(in: id)
+        #expect(content.files == original.files + [item])
+        #expect(content.links.map(\.absoluteString) == [link.absoluteString, "https://example.org/docs"])
+        #expect(!store.currentMessages.contains(item))
+    }
+
+    @MainActor
     @Test func demoAttachmentOpensAndSaves() async throws {
         let store = AppStore()
         await store.bootstrap(forceDemo: true)

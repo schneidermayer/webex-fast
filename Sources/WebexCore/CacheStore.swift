@@ -198,14 +198,17 @@ public final class CacheStore: @unchecked Sendable {
         }
     }
 
+    private static let messageColumns = """
+        m.id, m.room_id, m.parent_id, m.person_id, m.person_name, m.person_email, m.text, m.created, m.updated, m.files
+        """
+
     public func loadMessages(roomId: String, before: Message? = nil, after: Message? = nil, limit: Int = 200) -> [Message] {
         let pivot = before ?? after
         let comparison = after == nil ? "<" : ">"
         let order = after == nil ? "DESC" : "ASC"
         let range = pivot == nil ? "" : "AND (created, id) \(comparison) (?2, ?3)"
         let sql = """
-            SELECT id, room_id, parent_id, person_id, person_name, person_email, text, created, updated, files
-            FROM messages WHERE room_id = ?1 \(range)
+            SELECT \(Self.messageColumns) FROM messages m WHERE room_id = ?1 \(range)
             ORDER BY created \(order), id \(order) LIMIT ?4
             """
         let page = rows(sql, bind: { stmt in
@@ -243,11 +246,34 @@ public final class CacheStore: @unchecked Sendable {
 
     func pinnedMessages(roomId: String) -> [Message] {
         let sql = """
-            SELECT id, room_id, parent_id, person_id, person_name, person_email, text, created, updated, files
-            FROM messages WHERE room_id = ? AND id IN (SELECT id FROM marks WHERE kind = 'pin')
+            SELECT \(Self.messageColumns) FROM messages m
+            WHERE room_id = ? AND id IN (SELECT id FROM marks WHERE kind = 'pin')
             ORDER BY created DESC
             """
         return rows(sql, bind: { bind($0, 1, roomId) }, read: readMessage)
+    }
+
+    private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+
+    func sharedContent(roomId: String) async -> (files: [Message], links: [URL]) {
+        let sql = """
+            SELECT \(Self.messageColumns) FROM messages m
+            WHERE room_id = ? AND (files IS NOT NULL OR text GLOB '*.[A-Za-z]*' OR text LIKE '%http%')
+            ORDER BY created DESC
+            """
+        let messages = rows(sql, bind: { bind($0, 1, roomId) }, read: readMessage)
+        var seen = Set<URL>()
+        var links: [URL] = []
+        for message in messages {
+            if Task.isCancelled { break }
+            let text = message.text
+            let matches = Self.detector?.matches(in: text, range: NSRange(text.startIndex..., in: text)) ?? []
+            for match in matches {
+                guard let url = match.url, url.scheme == "https" || url.scheme == "http" else { continue }
+                if seen.insert(url).inserted { links.append(url) }
+            }
+        }
+        return (messages.filter { !$0.files.isEmpty }, links)
     }
 
     func containsMessage(_ id: String) -> Bool {
@@ -262,7 +288,7 @@ public final class CacheStore: @unchecked Sendable {
         let tokens = query.split { !$0.isLetter && !$0.isNumber }.map { "\"\($0)\"*" }
         guard !tokens.isEmpty else { return [] }
         let sql = """
-            SELECT m.id, m.room_id, m.parent_id, m.person_id, m.person_name, m.person_email, m.text, m.created, m.updated, m.files
+            SELECT \(Self.messageColumns)
             FROM message_search JOIN messages m ON m.rowid = message_search.rowid
             JOIN spaces s ON s.id = m.room_id
             WHERE message_search MATCH ?1 AND (?2 IS NULL OR m.room_id = ?2)

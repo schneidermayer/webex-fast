@@ -10,6 +10,10 @@ extension AppStore {
         cache.pinnedMessages(roomId: roomId)
     }
 
+    public func sharedContent(in roomId: String) async -> (files: [Message], links: [URL]) {
+        await cache.sharedContent(roomId: roomId)
+    }
+
     public func search(_ query: String, inRoomOnly: Bool = false) {
         guard !query.trimmed.isEmpty else { searchResults = []; return }
         searchResults = cache.searchMessages(query: query, roomId: inRoomOnly ? selectedSpaceId : nil)

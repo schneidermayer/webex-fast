@@ -70,22 +70,21 @@ struct PeopleView: View {
 
 struct ContentView: View {
     let store: AppStore
-    private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
-
-    private var links: [URL] {
-        var seen = Set<URL>()
-        return store.currentMessages.reversed().flatMap { message in
-            let text = message.text
-            let matches = Self.detector?.matches(in: text, range: NSRange(text.startIndex..., in: text)) ?? []
-            return matches.compactMap(\.url).filter {
-                ($0.scheme == "https" || $0.scheme == "http") && seen.insert($0).inserted
-            }
-        }
-    }
+    let roomId: String
+    @State private var content: (files: [Message], links: [URL])?
 
     var body: some View {
-        let files = store.currentMessages.reversed().filter { !$0.files.isEmpty }
-        let links = links
+        Group {
+            if let content {
+                shared(files: content.files, links: content.links)
+            } else {
+                ProgressView()
+            }
+        }
+        .task(id: store.currentMessages) { content = await store.sharedContent(in: roomId) }
+    }
+
+    @ViewBuilder private func shared(files: [Message], links: [URL]) -> some View {
         if files.isEmpty && links.isEmpty {
             ContentUnavailableView("No shared files or links", systemImage: "doc.on.doc")
         } else {

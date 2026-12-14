@@ -47,7 +47,7 @@ struct ChatView: View {
             case .people:
                 PeopleView(store: store, space: space)
             case .content:
-                ContentView(store: store)
+                ContentView(store: store, roomId: space.id)
             case .meetings:
                 MeetingsView(store: store, space: space)
             }
