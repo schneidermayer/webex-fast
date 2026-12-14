@@ -5,6 +5,22 @@ import Testing
 
 @Suite("WebexCore Tests")
 struct WebexCoreTests {
+    @Test func historyPagesAndLiteralSearch() throws {
+        let cache = try CacheStore()
+        let time = Date(timeIntervalSince1970: 123)
+        let messages = (0..<5).map {
+            Message(id: "m\($0)", roomId: "room", personId: "p", personName: "Paul",
+                    personEmail: "", text: "AND OR NOT near \($0)", created: time)
+        }
+        cache.saveMessages(messages.reversed())
+        let latest = cache.loadMessages(roomId: "room", limit: 2)
+        #expect(latest == Array(messages.suffix(2)))
+        let older = cache.loadMessages(roomId: "room", before: latest.first, limit: 2)
+        #expect(older.map(\.id) == ["m1", "m2"])
+        #expect(cache.loadMessages(roomId: "room", before: older.first) == [messages[0]])
+        #expect(cache.searchMessages(query: "AND OR NOT NEAR 3") == [messages[3]])
+        #expect(cache.searchMessages(query: "…()").isEmpty)
+    }
 
     @Test("CacheStore persists spaces, messages, FTS5 search, edits, deletes and drafts")
     func cacheStorePersistenceAndSearch() throws {

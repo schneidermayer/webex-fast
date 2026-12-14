@@ -172,15 +172,20 @@ public final class CacheStore: @unchecked Sendable {
         }
     }
 
-    public func loadMessages(roomId: String, limit: Int = 200) -> [Message] {
+    public func loadMessages(roomId: String, before: Message? = nil, limit: Int = 200) -> [Message] {
         let sql = """
             SELECT id, room_id, parent_id, person_id, person_name, person_email, text, created, updated
-            FROM messages WHERE room_id = ? ORDER BY created ASC LIMIT ?
+            FROM messages WHERE room_id = ?1 AND (?2 IS NULL OR (created, id) < (?2, ?3))
+            ORDER BY created DESC, id DESC LIMIT ?4
             """
         return rows(sql, bind: { stmt in
             bind(stmt, 1, roomId)
-            sqlite3_bind_int(stmt, 2, Int32(limit))
-        }, read: readMessage)
+            if let before {
+                sqlite3_bind_double(stmt, 2, before.created.timeIntervalSince1970)
+                bind(stmt, 3, before.id)
+            }
+            sqlite3_bind_int64(stmt, 4, Int64(limit))
+        }, read: readMessage).reversed()
     }
 
     public func deleteMessage(id: String) {
@@ -188,7 +193,7 @@ public final class CacheStore: @unchecked Sendable {
     }
 
     public func searchMessages(query: String, roomId: String? = nil, limit: Int = 50) -> [Message] {
-        let tokens = query.split { !$0.isLetter && !$0.isNumber }.map { "\($0)*" }
+        let tokens = query.split { !$0.isLetter && !$0.isNumber }.map { "\"\($0)\"*" }
         guard !tokens.isEmpty else { return [] }
         let sql = """
             SELECT m.id, m.room_id, m.parent_id, m.person_id, m.person_name, m.person_email, m.text, m.created, m.updated
