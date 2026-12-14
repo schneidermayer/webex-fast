@@ -40,5 +40,10 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
 PLIST
 
 codesign --force --sign - "$APP_DIR"
+touch "$APP_DIR"
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+if [ -x "$LSREGISTER" ]; then
+  "$LSREGISTER" -f "$APP_DIR" || echo "Could not refresh app registration" >&2
+fi
 open -g "$APP_DIR"
 echo "Installed and launched $APP_DIR (version $VERSION)"
