@@ -35,6 +35,14 @@ Version numbers follow `<latest release tag>-<commits since tag>` (e.g. `0.1-0`)
 | FTS5 full-text search (50 hits) | 2.56 ms |
 | Core physical footprint | 4.9 MB |
 
+## Contributing
+
+Contributions — including **AI-assisted and autonomous AI pull requests** — are explicitly welcomed and encouraged.
+
+- Read [AGENTS.md](AGENTS.md) before making changes.
+- Keep PRs small, focused, idiomatic Swift 6, and free of bloat or external dependencies.
+- Run `swift test` and include tests for behavior changes.
+
 ## License
 
 [MIT](LICENSE) © 2026 Hannes Schneidermayer. Not affiliated with Cisco.
