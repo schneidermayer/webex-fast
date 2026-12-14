@@ -102,34 +102,59 @@ public actor DemoBackend: WebexBackend {
         return team
     }
 
-    public func createSpace(title: String, kind: SpaceKind, teamId: String?, inviteEmail: String?) async throws -> Space {
-        var members = [currentUser]
-        if let email = inviteEmail, !email.isEmpty {
-            let existing = teammates.first { $0.email.caseInsensitiveCompare(email) == .orderedSame }
-            members.append(existing ?? Person(
-                id: "u-\(UUID().uuidString.prefix(6))",
-                displayName: email.split(separator: "@").first.map(String.init) ?? email,
-                email: email
-            ))
+    public func space(id: String) throws -> Space {
+        guard let space = spaces.first(where: { $0.id == id }) else {
+            throw WebexError.invalidInput("Space not found.")
         }
-        let resolvedTitle = title.isEmpty ? (members.last?.displayName ?? "New Chat") : title
-        let space = Space(
-            id: "\(kind.rawValue)-\(UUID().uuidString.prefix(8))",
-            title: resolvedTitle,
-            kind: kind,
-            teamId: kind == .channel ? teamId : nil,
-            members: members
-        )
-        spaces.insert(space, at: 0)
-        emit(.spaceUpdated(space))
         return space
+    }
+
+    public func createSpace(title: String, teamId: String?) -> Space {
+        let space = Space(id: UUID().uuidString, title: title, kind: teamId == nil ? .group : .channel,
+                          teamId: teamId, members: [currentUser])
+        spaces.insert(space, at: 0)
+        return space
+    }
+
+    public func members(roomId: String) -> [Person] {
+        spaces.first { $0.id == roomId }?.members ?? []
+    }
+
+    public func invite(email: String, roomId: String) throws -> Person {
+        guard let index = spaces.firstIndex(where: { $0.id == roomId }) else {
+            throw WebexError.invalidInput("Space not found.")
+        }
+        let person = contact(email)
+        if !spaces[index].members.contains(where: { $0.id == person.id }) {
+            spaces[index].members.append(person)
+        }
+        return person
+    }
+
+    private func contact(_ email: String) -> Person {
+        teammates.first { $0.email.caseInsensitiveCompare(email) == .orderedSame }
+            ?? Person(id: email.lowercased(), displayName: String(email.prefix { $0 != "@" }), email: email, status: .unknown)
+    }
+
+    private func directSpace(_ email: String) -> String {
+        let person = contact(email)
+        if let room = spaces.first(where: { $0.kind == .direct && $0.members.contains(person) }) {
+            return room.id
+        }
+        let space = Space(id: UUID().uuidString, title: person.displayName, kind: .direct, members: [currentUser, person])
+        spaces.insert(space, at: 0)
+        return space.id
     }
 
     public func listMessages(roomId: String, max: Int = 50) async throws -> [Message] {
         Array((messages[roomId] ?? []).suffix(max))
     }
 
-    public func sendMessage(roomId: String, text: String, parentId: String?) async throws -> Message {
+    public func sendMessage(to recipient: Recipient, text: String, parentId: String?) -> Message {
+        let roomId = switch recipient {
+        case .space(let id): id
+        case .email(let email): directSpace(email)
+        }
         let msg = Message(
             id: "m-\(UUID().uuidString.prefix(8))",
             roomId: roomId,

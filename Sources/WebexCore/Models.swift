@@ -1,13 +1,20 @@
 import Foundation
 
-private extension String {
+public extension String {
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var isEmail: Bool {
+        let parts = split(separator: "@", omittingEmptySubsequences: false)
+        return parts.count == 2 && parts.allSatisfy { !$0.isEmpty && !$0.contains(where: \.isWhitespace) }
+    }
+
     var initials: String {
         String(split(separator: " ").prefix(2).compactMap(\.first)).uppercased()
     }
 }
 
 public enum PresenceStatus: String, Sendable, Codable, CaseIterable {
-    case active, busy, away, offline
+    case active, busy, away, offline, unknown
 }
 
 public struct Person: Identifiable, Hashable, Sendable, Codable {

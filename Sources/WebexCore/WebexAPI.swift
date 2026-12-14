@@ -14,53 +14,59 @@ public final class WebexAPI: WebexBackend {
     }
 
     public func me() async throws -> Person {
-        let data = try await send("GET", path: "people/me")
-        return try Self.decodePerson(data)
+        let user: PersonDTO = try await request("GET", path: "people/me")
+        return user.model
     }
 
     public func listTeams() async throws -> [Team] {
-        let res: ItemsDTO<Team> = try await request("GET", path: "teams", query: ["max": "100"])
-        return res.items
+        try await list(Team.self, path: "teams")
     }
 
     public func listSpaces() async throws -> [Space] {
-        let data = try await send("GET", path: "rooms", query: ["sortBy": "lastactivity", "max": "100"])
-        return try Self.decodeRooms(data)
+        try await list(RoomDTO.self, path: "rooms", query: ["sortBy": "lastactivity"]).map(\.model)
+    }
+
+    public func space(id: String) async throws -> Space {
+        let room: RoomDTO = try await request("GET", path: "rooms/\(id)")
+        return room.model
     }
 
     public func createTeam(name: String) async throws -> Team {
         try await request("POST", path: "teams", body: ["name": name])
     }
 
-    public func createSpace(title: String, kind: SpaceKind, teamId: String?, inviteEmail: String?) async throws -> Space {
-        if kind == .direct, let email = inviteEmail, !email.isEmpty {
-            let msg: MessageDTO = try await request("POST", path: "messages", body: [
-                "toPersonEmail": email,
-                "text": "Started conversation",
-            ])
-            let room: RoomDTO = try await request("GET", path: "rooms/\(msg.roomId)")
-            return room.model
-        }
-        var payload: [String: String] = ["title": title]
-        if let teamId, kind == .channel { payload["teamId"] = teamId }
-        let room: RoomDTO = try await request("POST", path: "rooms", body: payload)
-        if let email = inviteEmail, !email.isEmpty {
-            try await send("POST", path: "memberships", body: [
-                "roomId": room.id,
-                "personEmail": email,
-            ])
-        }
+    public func createSpace(title: String, teamId: String?) async throws -> Space {
+        var body = ["title": title]
+        body["teamId"] = teamId
+        let room: RoomDTO = try await request("POST", path: "rooms", body: body)
         return room.model
     }
 
-    public func listMessages(roomId: String, max: Int = 50) async throws -> [Message] {
-        let data = try await send("GET", path: "messages", query: ["roomId": roomId, "max": String(max)])
-        return try Self.decodeMessages(data).sorted { $0.created < $1.created }
+    public func members(roomId: String) async throws -> [Person] {
+        try await list(Membership.self, path: "memberships", query: ["roomId": roomId]).map(\.person)
     }
 
-    public func sendMessage(roomId: String, text: String, parentId: String?) async throws -> Message {
-        var body: [String: String] = ["roomId": roomId, "markdown": text]
-        if let parentId { body["parentId"] = parentId }
+    public func invite(email: String, roomId: String) async throws -> Person {
+        let member: Membership = try await request("POST", path: "memberships", body: [
+            "roomId": roomId, "personEmail": email,
+        ])
+        return member.person
+    }
+
+    public func listMessages(roomId: String, max: Int = 50) async throws -> [Message] {
+        let page: ItemsDTO<MessageDTO> = try await request("GET", path: "messages", query: [
+            "roomId": roomId, "max": String(max),
+        ])
+        return page.items.map(\.model).sorted { $0.created < $1.created }
+    }
+
+    public func sendMessage(to recipient: Recipient, text: String, parentId: String?) async throws -> Message {
+        var body = ["markdown": text]
+        switch recipient {
+        case .space(let id): body["roomId"] = id
+        case .email(let email): body["toPersonEmail"] = email
+        }
+        body["parentId"] = parentId
         let dto: MessageDTO = try await request("POST", path: "messages", body: body)
         return dto.model
     }
@@ -74,12 +80,11 @@ public final class WebexAPI: WebexBackend {
     }
 
     public func deleteMessage(id: String, roomId: String) async throws {
-        try await send("DELETE", path: "messages/\(id)")
+        try await send(makeRequest("DELETE", path: "messages/\(id)"))
     }
 
     public func listMeetings() async throws -> [Meeting] {
-        let data = try await send("GET", path: "meetings", query: ["max": "50"])
-        return try Self.decodeMeetings(data).sorted { $0.start < $1.start }
+        try await list(MeetingDTO.self, path: "meetings").map(\.model).sorted { $0.start < $1.start }
     }
 
     public func createMeeting(title: String, start: Date, durationMinutes: Int) async throws -> Meeting {
@@ -93,7 +98,7 @@ public final class WebexAPI: WebexBackend {
     }
 
     public func deleteMeeting(id: String) async throws {
-        try await send("DELETE", path: "meetings/\(id)")
+        try await send(makeRequest("DELETE", path: "meetings/\(id)"))
     }
 
     public func startCall(space: Space, video: Bool) async throws -> CallSession {
@@ -169,47 +174,44 @@ public final class WebexAPI: WebexBackend {
         query: [String: String] = [:],
         body: [String: String]? = nil
     ) async throws -> T {
-        let data = try await send(method, path: path, query: query, body: body)
+        let (data, _) = try await send(makeRequest(method, path: path, query: query, body: body))
         return try JSONDecoder().decode(T.self, from: data)
     }
 
-    @discardableResult
-    private func send(
-        _ method: String,
-        path: String,
-        query: [String: String] = [:],
-        body: [String: String]? = nil
-    ) async throws -> Data {
-        let req = try makeRequest(method, path: path, query: query, body: body)
-        let (data, response) = try await session.data(for: req)
-        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if code == 401 { throw WebexError.unauthorized }
-        guard (200..<300).contains(code) else {
-            throw WebexError.httpStatus(code, String(data: data, encoding: .utf8) ?? "")
+    private func list<Item: Decodable>(
+        _ type: Item.Type, path: String, query: [String: String] = [:]
+    ) async throws -> [Item] {
+        var query = query
+        query["max"] = "100"
+        var request = try makeRequest("GET", path: path, query: query)
+        var items: [Item] = []
+        var visited = Set<URL>()
+        while let url = request.url, visited.insert(url).inserted {
+            let (data, response) = try await send(request)
+            items += try JSONDecoder().decode(ItemsDTO<Item>.self, from: data).items
+            guard let links = response.value(forHTTPHeaderField: "Link"),
+                  let next = links.firstMatch(of: /<([^>]+)>;\s*rel="next"/),
+                  let link = URL(string: String(next.1)),
+                  link.scheme == url.scheme, link.host == url.host, link.port == url.port, link.path == url.path
+            else { break }
+            request.url = link
         }
-        return data
+        return items
     }
 
-    // MARK: - Decoding
-
-    public static func decodePerson(_ data: Data) throws -> Person {
-        try JSONDecoder().decode(PersonDTO.self, from: data).model
-    }
-
-    public static func decodeRooms(_ data: Data) throws -> [Space] {
-        try JSONDecoder().decode(ItemsDTO<RoomDTO>.self, from: data).items.map(\.model)
-    }
-
-    public static func decodeMessages(_ data: Data) throws -> [Message] {
-        try JSONDecoder().decode(ItemsDTO<MessageDTO>.self, from: data).items.map(\.model)
-    }
-
-    public static func decodeMeetings(_ data: Data) throws -> [Meeting] {
-        try JSONDecoder().decode(ItemsDTO<MeetingDTO>.self, from: data).items.map(\.model)
+    @discardableResult
+    private func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        if http.statusCode == 401 { throw WebexError.unauthorized }
+        guard (200..<300).contains(http.statusCode) else {
+            struct Failure: Decodable { let message: String }
+            let reason = (try? JSONDecoder().decode(Failure.self, from: data))?.message
+            throw WebexError.httpStatus(http.statusCode, reason ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode))
+        }
+        return (data, http)
     }
 }
-
-// MARK: - DTOs & ISO-8601
 
 private struct ItemsDTO<T: Decodable>: Decodable { let items: [T] }
 
@@ -224,8 +226,19 @@ private struct PersonDTO: Decodable {
             id: id,
             displayName: displayName ?? emails?.first ?? "Unknown",
             email: emails?.first ?? "",
-            status: PresenceStatus(rawValue: status ?? "active") ?? .active
+            status: status.flatMap(PresenceStatus.init(rawValue:)) ?? .unknown
         )
+    }
+}
+
+private struct Membership: Decodable {
+    let personId: String
+    let personEmail: String?
+    let personDisplayName: String?
+
+    var person: Person {
+        Person(id: personId, displayName: personDisplayName ?? personEmail ?? "Webex user",
+               email: personEmail ?? "", status: .unknown)
     }
 }
 

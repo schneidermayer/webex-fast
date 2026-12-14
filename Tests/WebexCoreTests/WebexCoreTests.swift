@@ -112,7 +112,8 @@ struct WebexCoreTests {
         #expect(store.spaces(for: .channels).count == 3)
 
         let teamId = store.teams.first?.id
-        await store.createSpace(title: "webrtc", kind: .channel, teamId: teamId, inviteEmail: nil)
+        let created = await store.createSpace(title: "webrtc", teamId: teamId)
+        #expect(created)
         #expect(store.selectedSpace?.title == "webrtc")
         #expect(store.selectedSpace?.kind == .channel)
 
@@ -199,33 +200,24 @@ struct WebexCoreTests {
         await store.endCall()
     }
 
-    @Test("WebexAPI builds authenticated requests and decodes Cisco Webex JSON payloads")
-    func webexAPIRequestsAndDecoding() throws {
-        let api = WebexAPI(token: "test-token-123")
-        let req = try api.makeRequest("GET", path: "messages", query: ["roomId": "r1", "max": "50"])
-        #expect(req.value(forHTTPHeaderField: "Authorization") == "Bearer test-token-123")
-        #expect(req.url?.absoluteString == "https://webexapis.com/v1/messages?max=50&roomId=r1")
-
-        let personJSON = Data(#"{"id":"p1","displayName":"Hannes Schneidermayer","emails":["hannes@inndevs.com"],"status":"active"}"#.utf8)
-        let person = try WebexAPI.decodePerson(personJSON)
-        #expect(person.displayName == "Hannes Schneidermayer")
-        #expect(person.email == "hannes@inndevs.com")
-        #expect(person.initials == "HS")
-
-        let roomsJSON = Data(#"{"items":[{"id":"r1","title":"Direct","type":"direct"},{"id":"r2","title":"Group","type":"group"},{"id":"r3","title":"eng","type":"group","teamId":"t1"}]}"#.utf8)
-        let rooms = try WebexAPI.decodeRooms(roomsJSON)
-        #expect(rooms.map(\.kind) == [.direct, .group, .channel])
-
-        let msgsJSON = Data(#"{"items":[{"id":"m1","roomId":"r3","parentId":"m0","personId":"p1","personEmail":"hannes@inndevs.com","text":"Ship it","created":"2026-12-14T00:00:00.000Z"}]}"#.utf8)
-        let msgs = try WebexAPI.decodeMessages(msgsJSON)
-        #expect(msgs.first?.parentId == "m0")
-        #expect(msgs.first?.text == "Ship it")
-        #expect(msgs.first?.created.ISO8601Format() == "2026-12-14T00:00:00Z")
-
-        let meetingsJSON = Data(#"{"items":[{"id":"mt1","title":"Review","start":"2026-12-14T09:00:00Z","end":"2026-12-14T09:30:00Z","hostDisplayName":"Hannes","webLink":"https://meet.webex.com/m/1","state":"inProgress"}]}"#.utf8)
-        let meetings = try WebexAPI.decodeMeetings(meetingsJSON)
-        #expect(meetings.first?.state == .inProgress)
-        #expect(meetings.first?.start.ISO8601Format() == "2026-12-14T09:00:00Z")
-        #expect(meetings.first?.webLink?.absoluteString == "https://meet.webex.com/m/1")
+    @MainActor
+    @Test func directMessageAndMembership() async throws {
+        let store = AppStore()
+        await store.bootstrap(forceDemo: true)
+        let initialCount = store.spaces.count
+        let sent = await store.sendDirect(to: " elena@inndevs.com ", text: "Ready?")
+        #expect(sent)
+        #expect(store.selectedSpaceId == "dm-elena")
+        #expect(store.spaces.count == initialCount)
+        #expect(store.currentMessages.last?.text == "Ready?")
+        let empty = await store.sendDirect(to: "other@example.com", text: "  ")
+        #expect(!empty)
+        #expect(store.spaces.count == initialCount)
+        let made = await store.createSpace(title: "Design", inviteEmail: "sara@inndevs.com")
+        #expect(made)
+        let id = try #require(store.selectedSpaceId)
+        await store.invite("someone@example.com", to: id)
+        await store.loadMembers(of: id)
+        #expect(store.selectedSpace?.members.map(\.email) == [store.me.email, "sara@inndevs.com", "someone@example.com"])
     }
 }

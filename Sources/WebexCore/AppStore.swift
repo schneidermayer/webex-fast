@@ -210,7 +210,7 @@ public final class AppStore {
         updateDraft("", for: roomId)
 
         do {
-            let sent = try await backend.sendMessage(roomId: roomId, text: text, parentId: parentId)
+            let sent = try await backend.sendMessage(to: .space(roomId), text: text, parentId: parentId)
             appendMessage(sent)
         } catch {
             updateDraft(text, for: roomId)
@@ -236,31 +236,70 @@ public final class AppStore {
         }
     }
 
-    public func createTeam(name: String) async {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+    private func perform<T>(_ action: (any WebexBackend) async throws -> T) async -> T? {
+        let session = cache
         do {
-            let team = try await backend.createTeam(name: trimmed)
-            teams.append(team)
-            cache.saveTeams(teams)
+            let value = try await action(backend)
+            return session === cache ? value : nil
         } catch {
-            errorBanner = error.localizedDescription
+            if session === cache && !Task.isCancelled { errorBanner = error.localizedDescription }
+            return nil
         }
     }
 
-    public func createSpace(title: String, kind: SpaceKind, teamId: String?, inviteEmail: String?) async {
-        do {
-            let space = try await backend.createSpace(
-                title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-                kind: kind,
-                teamId: teamId,
-                inviteEmail: inviteEmail?.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-            upsertSpace(space)
-            await selectSpace(space)
-        } catch {
-            errorBanner = error.localizedDescription
+    public func createTeam(name: String) async -> Team? {
+        guard !name.trimmed.isEmpty, let team = await perform({ try await $0.createTeam(name: name.trimmed) }) else {
+            return nil
         }
+        teams.append(team)
+        cache.saveTeams(teams)
+        return team
+    }
+
+    public func sendDirect(to email: String, text: String) async -> Bool {
+        let email = email.trimmed
+        guard email.isEmail, !text.trimmed.isEmpty,
+              let message = await perform({ try await $0.sendMessage(to: .email(email), text: text.trimmed, parentId: nil) })
+        else { return false }
+
+        let session = cache
+        var room = spaces.first { $0.id == message.roomId }
+        if room == nil { room = await perform { try await $0.space(id: message.roomId) } }
+        guard session === cache else { return false }
+        let space = room ?? Space(id: message.roomId, title: email, kind: .direct)
+        upsertSpace(space)
+        await selectSpace(space)
+        if session === cache { appendMessage(message) }
+        return true
+    }
+
+    public func createSpace(title: String, teamId: String? = nil, inviteEmail: String = "") async -> Bool {
+        let email = inviteEmail.trimmed
+        guard !title.trimmed.isEmpty, email.isEmpty || email.isEmail,
+              let space = await perform({ try await $0.createSpace(title: title.trimmed, teamId: teamId) })
+        else { return false }
+        let session = cache
+        upsertSpace(space)
+        await selectSpace(space)
+        if session === cache && !email.isEmpty { await invite(email, to: space.id) }
+        return true
+    }
+
+    public func loadMembers(of roomId: String) async {
+        guard let people = await perform({ try await $0.members(roomId: roomId) }),
+              var room = spaces.first(where: { $0.id == roomId }) else { return }
+        room.members = people
+        upsertSpace(room)
+    }
+
+    @discardableResult
+    public func invite(_ email: String, to roomId: String) async -> Bool {
+        guard email.trimmed.isEmail, spaces.contains(where: { $0.id == roomId && $0.kind != .direct }),
+              let person = await perform({ try await $0.invite(email: email.trimmed, roomId: roomId) }),
+              var room = spaces.first(where: { $0.id == roomId }) else { return false }
+        if !room.members.contains(where: { $0.id == person.id }) { room.members.append(person) }
+        upsertSpace(room)
+        return true
     }
 
     public func createMeeting(title: String, start: Date, durationMinutes: Int, joinImmediately: Bool = false) async {
