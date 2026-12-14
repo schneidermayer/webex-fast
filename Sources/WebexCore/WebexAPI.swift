@@ -140,7 +140,13 @@ public final class WebexAPI: WebexBackend {
     }
 
     public func listMeetings() async throws -> [Meeting] {
-        try await list(MeetingDTO.self, path: "meetings").map(\.model).sorted { $0.start < $1.start }
+        let today = Calendar.current.startOfDay(for: .now)
+        let query = [
+            "meetingType": "scheduledMeeting",
+            "from": today.ISO8601Format(),
+            "to": today.addingTimeInterval(30 * 86400).ISO8601Format(),
+        ]
+        return try await list(MeetingDTO.self, path: "meetings", query: query).map(\.model).sorted { $0.start < $1.start }
     }
 
     public func createMeeting(_ plan: MeetingPlan) async throws -> Meeting {
@@ -227,8 +233,6 @@ public final class WebexAPI: WebexBackend {
         }
     }
 
-    // MARK: - HTTP
-
     public func makeRequest(
         _ method: String,
         path: String,
@@ -238,6 +242,9 @@ public final class WebexAPI: WebexBackend {
         var comps = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)
         if !query.isEmpty {
             comps?.queryItems = query.sorted(by: { $0.key < $1.key }).map { URLQueryItem(name: $0.key, value: $0.value) }
+            if let encoded = comps?.percentEncodedQuery, encoded.contains("+") {
+                comps?.percentEncodedQuery = encoded.replacingOccurrences(of: "+", with: "%2B")
+            }
         }
         guard let url = comps?.url else { throw WebexError.invalidInput("Invalid URL path: \(path)") }
         var req = URLRequest(url: url)

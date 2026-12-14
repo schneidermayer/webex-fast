@@ -124,7 +124,7 @@ private final class Fixture: URLProtocol {
             json = #"{"message":"Meeting scope missing"}"#
         case ("GET", "/v1/teams"):
             json = #"{"items":[{"id":"t1","name":"Dev"}]}"#
-        case ("GET", "/v1/meetings"):
+        case ("GET", "/v1/meetings") where isSchedule(url):
             json = """
                 {"items":[{"id":"mt1","title":"Review","start":"2026-12-14T09:00:00Z","end":"2026-12-14T09:30:00Z",
                 "hostDisplayName":"Hannes","webLink":"https://meet.webex.com/m/1","state":"inProgress"}]}
@@ -137,6 +137,14 @@ private final class Fixture: URLProtocol {
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(json.utf8))
         client?.urlProtocolDidFinishLoading(self)
+    }
+
+    private func isSchedule(_ url: URL) -> Bool {
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func value(_ name: String) -> String? { items.first { $0.name == name }?.value }
+        guard let start = WebexDate.parse(value("from")), let end = WebexDate.parse(value("to")) else { return false }
+        return value("meetingType") == "scheduledMeeting" && value("max") == "100"
+            && Calendar.current.isDateInToday(start) && end.timeIntervalSince(start) == 30 * 86400
     }
 
     private var bodyData: Data {
@@ -163,6 +171,11 @@ struct WebexAPITests {
     }
 
     private let api = client()
+
+    @Test func emailAliasesKeepTheirPlusSign() throws {
+        let request = try api.makeRequest("GET", path: "people", query: ["email": "sara+dev@example.org"])
+        #expect(request.url?.query == "email=sara%2Bdev@example.org")
+    }
 
     @MainActor
     @Test func offlineRestartUsesOnlyTheVerifiedAccount() async throws {
