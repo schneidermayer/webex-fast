@@ -23,11 +23,20 @@ final class Panels {
 
 struct WebexLiteApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @State private var store = AppStore()
+    @State private var store: AppStore
     @State private var panels = Panels()
     @State private var media = CallMedia()
     @AppStorage("appearance") private var appearance = "System"
     private let version = appVersion()
+
+    init() {
+        do {
+            store = try AppStore()
+        } catch {
+            NSAlert(error: error).runModal()
+            exit(EXIT_FAILURE)
+        }
+    }
 
     var body: some Scene {
         Window("webex-lite", id: "main") {

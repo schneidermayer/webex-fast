@@ -178,10 +178,25 @@ struct WebexAPITests {
     }
 
     @MainActor
+    @Test func unavailableAccountStorageKeepsTheOpenSession() async throws {
+        let file = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try Data().write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let store = try AppStore(directory: file)
+        await store.bootstrap(forceDemo: true)
+        let id = try #require(store.selectedSpaceId)
+        store.updateDraft("Still here", for: id)
+        #expect(await !store.connect(api, persistToken: false))
+        #expect(store.mode == .demo)
+        #expect(store.errorBanner != nil)
+        #expect(store.drafts[id] == "Still here")
+    }
+
+    @MainActor
     @Test func offlineRestartUsesOnlyTheVerifiedAccount() async throws {
         let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let online = AppStore(directory: directory)
+        let online = try AppStore(directory: directory)
         try #require(await online.connect(api, persistToken: false))
         let room = try #require(online.selectedSpaceId)
         online.updateDraft("Unsent", for: room)
@@ -190,7 +205,7 @@ struct WebexAPITests {
         let data = try String(contentsOf: file, encoding: .utf8)
         #expect(!data.contains("test-token"))
 
-        let offline = AppStore(directory: directory)
+        let offline = try AppStore(directory: directory)
         try #require(await offline.connect(Self.client(scope: "offline"), persistToken: false))
         #expect(offline.connectionStatus == .offline)
         #expect(offline.mode == .live)
@@ -204,7 +219,7 @@ struct WebexAPITests {
         #expect(offline.revealMessageId == message.id)
         #expect(offline.errorBanner == nil)
 
-        let other = AppStore(directory: directory)
+        let other = try AppStore(directory: directory)
         let wrong = Self.client(scope: "offline", token: "other")
         #expect(await !other.connect(wrong, persistToken: false))
         #expect(await !other.connect(Self.client(scope: "rejected"), persistToken: false))
@@ -218,7 +233,7 @@ struct WebexAPITests {
 
     @MainActor
     @Test func limitedPermissionsStillLoadChats() async throws {
-        let store = AppStore(backend: Self.client(scope: "messages"))
+        let store = try AppStore(backend: Self.client(scope: "messages"))
         await store.syncAll()
         #expect(store.meetings.isEmpty)
         #expect(store.errorBanner?.contains("Meeting scope missing") == true)
@@ -229,7 +244,7 @@ struct WebexAPITests {
 
     @MainActor
     @Test func singleMessageDeliveryAndDeletionOutsideTheCurrentSpace() async throws {
-        let store = AppStore(backend: api)
+        let store = try AppStore(backend: api)
         await store.syncAll()
         let original = try #require(store.spaces.first { $0.id == "r2" })
         let activity = WebexEvent.activity(room: original.id, message: "new")
@@ -249,7 +264,7 @@ struct WebexAPITests {
 
     @MainActor
     @Test func lookupAndDirectProfile() async throws {
-        let store = AppStore(backend: api)
+        let store = try AppStore(backend: api)
         await store.syncAll()
         let people = await store.people(matching: " Elena ")
         let person = try #require(people.first)
@@ -305,7 +320,7 @@ struct WebexAPITests {
     @MainActor
     @Test func joinByNumberDoesNotPersistTheJoinToken() async throws {
         let cache = try CacheStore()
-        let store = AppStore(backend: api, cache: cache)
+        let store = try AppStore(backend: api, cache: cache)
         await store.joinMeeting(number: "123 456-789", password: "secret")
         let call = try #require(store.activeCall)
         #expect(call.webLink?.host == "example.webex.com")

@@ -64,10 +64,11 @@ public final class AppStore {
     private var accountFile: URL { directory.appending(path: "account.json") }
     @ObservationIgnored private var eventTask: Task<Void, Never>?
 
-    public init(backend: (any WebexBackend)? = nil, cache: CacheStore? = nil, directory: URL = CacheStore.directory) {
+    public init(backend: any WebexBackend = DemoBackend(), cache: CacheStore? = nil,
+                directory: URL = CacheStore.directory) throws {
         self.directory = directory
-        self.backend = backend ?? DemoBackend()
-        self.cache = cache ?? (try! CacheStore())
+        self.backend = backend
+        self.cache = try cache ?? CacheStore()
     }
 
     deinit { eventTask?.cancel() }

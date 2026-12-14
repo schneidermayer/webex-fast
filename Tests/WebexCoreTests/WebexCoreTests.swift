@@ -108,7 +108,7 @@ struct WebexCoreTests {
     @MainActor
     @Test("AppStore supports chats, groups, channels, threads, edits, deletes and demo reset")
     func messagingAndSpacesFlow() async throws {
-        let store = AppStore()
+        let store = try AppStore()
         await store.bootstrap(forceDemo: true)
 
         #expect(store.spaces.count { $0.kind == .direct } == 2)
@@ -157,7 +157,7 @@ struct WebexCoreTests {
     @MainActor
     @Test("AppStore handles meetings, audio/video calls, controls, unread counts and incoming events")
     func callsAndMeetingsFlow() async throws {
-        let store = AppStore()
+        let store = try AppStore()
         await store.bootstrap(forceDemo: true)
 
         let initialMeetings = store.meetings.count
@@ -215,7 +215,7 @@ struct WebexCoreTests {
     @MainActor
     @Test func eventsRefreshRESTMessagesAndKeepUnreadCounts() async throws {
         let demo = DemoBackend()
-        let store = AppStore(backend: demo)
+        let store = try AppStore(backend: demo)
         await store.bootstrap(forceDemo: true)
         let other = try #require(store.spaces.first { $0.id != store.selectedSpaceId })
         await demo.injectIncomingMessage(roomId: other.id, text: "Hello")
@@ -238,7 +238,7 @@ struct WebexCoreTests {
     @MainActor
     @Test func localMarksAreScopedToTheCache() async throws {
         let cache = try CacheStore()
-        let store = AppStore(cache: cache)
+        let store = try AppStore(cache: cache)
         await store.bootstrap(forceDemo: true)
         let message = try #require(store.currentMessages.first { $0.personId == store.me.id })
         store.favorite(message.roomId)
@@ -246,7 +246,7 @@ struct WebexCoreTests {
         store.pin(message)
         #expect(store.pins(in: message.roomId).map(\.id) == [message.id])
         #expect(store.pins(in: "other").isEmpty)
-        let reopened = AppStore(cache: cache)
+        let reopened = try AppStore(cache: cache)
         await reopened.bootstrap(forceDemo: true)
         #expect(reopened.favorites.contains(message.roomId))
         #expect(reopened.muted.contains(message.roomId))
@@ -261,7 +261,7 @@ struct WebexCoreTests {
     @MainActor
     @Test func cacheBackedSpaceSwitchAndRefresh() async throws {
         let demo = DemoBackend()
-        let store = AppStore(backend: demo)
+        let store = try AppStore(backend: demo)
         await store.bootstrap(forceDemo: true)
         let first = try #require(store.selectedSpace)
         let other = try #require(store.spaces.first { $0.id != first.id })
@@ -284,7 +284,7 @@ struct WebexCoreTests {
 
     @MainActor
     @Test func contentIncludesOlderPagesAndDeduplicatesLinks() async throws {
-        let store = AppStore()
+        let store = try AppStore()
         await store.bootstrap(forceDemo: true)
         let id = try #require(store.selectedSpaceId)
         let original = await store.sharedContent(in: id)
@@ -302,7 +302,7 @@ struct WebexCoreTests {
 
     @MainActor
     @Test func demoAttachmentOpensAndSaves() async throws {
-        let store = AppStore()
+        let store = try AppStore()
         await store.bootstrap(forceDemo: true)
         let url = try #require(store.currentMessages.flatMap(\.files).first)
         let download = try #require(await store.download(url))
@@ -316,7 +316,7 @@ struct WebexCoreTests {
 
     @MainActor
     @Test func unreadNotificationsRespectVisibilityMuteAndSender() async throws {
-        let store = AppStore()
+        let store = try AppStore()
         await store.bootstrap(forceDemo: true)
         let id = try #require(store.selectedSpaceId)
         var alerts = [String]()
@@ -354,7 +354,7 @@ struct WebexCoreTests {
 
     @MainActor
     @Test func rescheduleAndJoinDemoMeeting() async throws {
-        let store = AppStore()
+        let store = try AppStore()
         await store.bootstrap(forceDemo: true)
         let original = try #require(store.meetings.last)
         let plan = MeetingPlan(title: "Earlier", start: .now.addingTimeInterval(1200), durationMinutes: 45)
@@ -369,7 +369,7 @@ struct WebexCoreTests {
     @MainActor
     @Test func publicSpacesAndMemberships() async throws {
         let cache = try CacheStore()
-        let store = AppStore(cache: cache)
+        let store = try AppStore(cache: cache)
         await store.bootstrap(forceDemo: true)
         store.tab = .publicSpaces
         #expect(store.matchingSpaces.count == 1)
@@ -402,7 +402,7 @@ struct WebexCoreTests {
 
     @MainActor
     @Test func navigationAndFiltering() async throws {
-        let store = AppStore()
+        let store = try AppStore()
         await store.bootstrap(forceDemo: true)
         let first = store.selectedSpaceId
         store.tab = .direct
@@ -432,7 +432,7 @@ struct WebexCoreTests {
 
     @MainActor
     @Test func joinOnlyWebexLinksAndKeepActiveCall() throws {
-        let store = AppStore()
+        let store = try AppStore()
         for link in ["http://meet.webex.com/m", "https://webex.com.example.org", "https://user@webex.com",
                      "file:///tmp/meeting", "https://notwebex.com", "https://meet.webex.com:8080"] {
             let url = try #require(URL(string: link))
@@ -448,7 +448,7 @@ struct WebexCoreTests {
     @MainActor
     @Test func callHistoryAndMinimizedNavigation() async throws {
         let cache = try CacheStore()
-        let store = AppStore(cache: cache)
+        let store = try AppStore(cache: cache)
         await store.bootstrap(forceDemo: true)
         let space = try #require(store.selectedSpace)
         await store.startCall(in: space, video: false)
@@ -466,7 +466,7 @@ struct WebexCoreTests {
         store.incomingCall = CallSession(title: "Missed", kind: .audio)
         store.declineIncomingCall()
         #expect(store.recentCalls.map(\.direction) == [.declined, .incoming, .outgoing])
-        let reopened = AppStore(cache: cache)
+        let reopened = try AppStore(cache: cache)
         await reopened.bootstrap(forceDemo: true)
         #expect(reopened.recentCalls.map(\.title) == ["Missed", "Answered", original.title])
         reopened.clearCallHistory()
@@ -500,7 +500,7 @@ struct WebexCoreTests {
     @MainActor
     @Test func olderMessagesAndOrphanedReplies() async throws {
         let demo = DemoBackend()
-        let store = AppStore(backend: demo)
+        let store = try AppStore(backend: demo)
         let room = "dm-elena"
         let root = await demo.sendMessage(to: .space(room), text: "Root", parentId: nil)
         for i in 1...100 {
@@ -523,7 +523,7 @@ struct WebexCoreTests {
     @MainActor
     @Test func remoteSearchHitsShowContiguousCachedHistory() async throws {
         let demo = DemoBackend()
-        let store = AppStore(backend: demo)
+        let store = try AppStore(backend: demo)
         for i in 1...245 {
             _ = await demo.sendMessage(to: .space("dm-elena"), text: "Note \(i)", parentId: nil)
         }
@@ -533,7 +533,7 @@ struct WebexCoreTests {
         let hit = try #require(store.currentMessages.first { $0.text == "Note 50" })
         let cache = try CacheStore()
         cache.saveMessages(store.currentMessages)
-        let reopened = AppStore(backend: demo, cache: cache)
+        let reopened = try AppStore(backend: demo, cache: cache)
         await reopened.bootstrap(forceDemo: true)
         #expect(reopened.currentMessages.count == 100)
         await reopened.reveal(hit)
@@ -551,7 +551,7 @@ struct WebexCoreTests {
 
     @MainActor
     @Test func quoteKeepsTheDraftAndDoesNotRepeatMentions() async throws {
-        let store = AppStore()
+        let store = try AppStore()
         await store.bootstrap(forceDemo: true)
         var source = try #require(store.currentMessages.first)
         source.text = "<@personId:person|Sara> asked\n<@all> ready?"
@@ -570,7 +570,7 @@ struct WebexCoreTests {
     @MainActor
     @Test func threadDraftSurvivesNavigationEditingAndReopening() async throws {
         let cache = try CacheStore()
-        let store = AppStore(cache: cache)
+        let store = try AppStore(cache: cache)
         await store.bootstrap(forceDemo: true)
         let room = try #require(store.selectedSpace)
         let root = try #require(store.currentMessages.first)
@@ -585,7 +585,7 @@ struct WebexCoreTests {
         await store.selectSpace(room)
         #expect(store.replyingTo == root)
 
-        let reopened = AppStore(cache: cache)
+        let reopened = try AppStore(cache: cache)
         await reopened.bootstrap(forceDemo: true)
         #expect(reopened.replyingTo?.id == root.id)
         await reopened.submitComposer()
@@ -596,7 +596,7 @@ struct WebexCoreTests {
 
     @MainActor
     @Test func editingPreservesDraftAndFailuresKeepText() async throws {
-        let store = AppStore()
+        let store = try AppStore()
         await store.bootstrap(forceDemo: true)
         let own = try #require(store.currentMessages.first { $0.personId == store.me.id })
         store.updateDraft("Unsent draft", for: own.roomId)
@@ -619,7 +619,7 @@ struct WebexCoreTests {
 
     @MainActor
     @Test func directMessageAndMembership() async throws {
-        let store = AppStore()
+        let store = try AppStore()
         await store.bootstrap(forceDemo: true)
         let initialCount = store.spaces.count
         let sent = await store.sendDirect(to: " elena@inndevs.com ", text: "Ready?")
