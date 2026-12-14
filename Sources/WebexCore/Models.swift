@@ -201,6 +201,32 @@ public enum CallKind: String, Sendable, Codable {
     case audio, video, meeting
 }
 
+public struct RecentCall: Identifiable, Codable, Sendable {
+    public enum Direction: String, Codable, Sendable {
+        case incoming, outgoing, declined
+    }
+
+    public let id: String
+    public let title: String
+    public let kind: CallKind
+    public let spaceId: String?
+    public let meetingId: String?
+    public let date: Date
+    public let direction: Direction
+    public let duration: TimeInterval
+
+    init(_ call: CallSession, declined: Bool) {
+        id = call.id
+        title = call.title
+        kind = call.kind
+        spaceId = call.spaceId
+        meetingId = call.meetingId
+        date = call.startedAt
+        direction = declined ? .declined : call.incoming ? .incoming : .outgoing
+        duration = declined ? 0 : max(0, -call.startedAt.timeIntervalSinceNow)
+    }
+}
+
 public struct CallParticipant: Identifiable, Hashable, Sendable, Codable {
     public let id: String
     public var name: String
@@ -238,7 +264,8 @@ public struct CallSession: Identifiable, Equatable, Sendable {
     public var meetingId: String?
     public var kind: CallKind
     public var webLink: URL?
-    public let startedAt: Date
+    public var startedAt: Date
+    public var incoming = false
     public var participants: [CallParticipant]
     private var selfIndex: Int? { participants.firstIndex(where: \.isSelf) }
     public var isMuted: Bool {

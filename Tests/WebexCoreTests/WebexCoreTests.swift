@@ -298,6 +298,31 @@ struct WebexCoreTests {
         #expect(store.activeCall?.webLink == link)
     }
 
+    @MainActor
+    @Test func callHistoryAndMinimizedNavigation() async throws {
+        let cache = try CacheStore()
+        let store = AppStore(cache: cache)
+        await store.bootstrap(forceDemo: true)
+        let space = try #require(store.selectedSpace)
+        await store.startCall(in: space, video: false)
+        let original = try #require(store.activeCall)
+        await store.navigate(.calling)
+        #expect(store.isCallMinimized)
+        #expect(store.activeCall == original)
+        store.endCall()
+        store.incomingCall = CallSession(title: "Answered", kind: .audio)
+        store.acceptIncomingCall(video: true)
+        store.endCall()
+        store.incomingCall = CallSession(title: "Missed", kind: .audio)
+        store.declineIncomingCall()
+        #expect(store.recentCalls.map(\.direction) == [.declined, .incoming, .outgoing])
+        let reopened = AppStore(cache: cache)
+        await reopened.bootstrap(forceDemo: true)
+        #expect(reopened.recentCalls.map(\.title) == ["Missed", "Answered", original.title])
+        reopened.clearCallHistory()
+        #expect(cache.recentCalls().isEmpty)
+    }
+
     @Test func mercuryUsesOnlyActivityReferences() throws {
         let data = Data("""
             {"id":"event","data":{"eventType":"conversation.activity","activity":{

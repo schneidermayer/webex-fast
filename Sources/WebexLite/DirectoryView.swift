@@ -5,6 +5,7 @@ struct DirectoryView: View {
     let store: AppStore
     @Environment(Panels.self) private var panels
     @State private var query = ""
+    @State private var confirmingClear = false
 
     private var calling: Bool { store.section == .calling }
 
@@ -20,8 +21,21 @@ struct DirectoryView: View {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     let rooms = store.spaces.filter { $0.kind == .direct }
                     let people = contacts(excluding: rooms)
+                    if calling && !store.recentCalls.isEmpty {
+                        HStack {
+                            Text("Recents").font(.headline)
+                            Spacer()
+                            Button("Clear history…") { confirmingClear = true }.buttonStyle(.borderless)
+                        }
+                        ForEach(store.recentCalls.filter { matches($0.title) }) { recent in
+                            recentCall(recent)
+                        }
+                        Divider()
+                    }
                     Text(calling ? "Call a space" : "Direct messages").font(.headline)
-                    ForEach((calling ? store.spaces : rooms).filter { matches($0.title) }) { room in
+                    ForEach((calling ? store.spaces : rooms).filter { room in
+                        matches(room.title) || room.members.contains { $0.id != store.me.id && matches($0.email) }
+                    }) { room in
                         HStack(spacing: 12) {
                             Avatar(name: room.title)
                             Button(room.title) { Task { await store.selectSpace(room) } }.buttonStyle(.plain)
@@ -47,6 +61,35 @@ struct DirectoryView: View {
             }
         }
         .padding(24)
+        .alert("Clear call history on this Mac?", isPresented: $confirmingClear) {
+            Button("Clear", role: .destructive) { store.clearCallHistory() }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    private func recentCall(_ call: RecentCall) -> some View {
+        HStack(spacing: 12) {
+            Avatar(name: call.title)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(call.title).fontWeight(.medium)
+                HStack(spacing: 5) {
+                    Image(systemName: call.direction == .outgoing ? "arrow.up.right" : "arrow.down.left")
+                    Text(call.direction.rawValue.capitalized)
+                    if call.direction != .declined {
+                        Text(Duration.seconds(call.duration).formatted(.time(pattern: .minuteSecond)))
+                    }
+                }
+                .font(.caption).foregroundStyle(call.direction == .declined ? Color.red : .secondary)
+            }
+            Spacer()
+            Text(call.date, format: .dateTime.month().day().hour().minute()).foregroundStyle(.secondary)
+            if let meeting = store.meetings.first(where: { $0.id == call.meetingId && $0.end > .now }) {
+                Button("Rejoin") { Task { await store.joinMeeting(meeting, video: true) } }
+                    .disabled(!store.canStartCall)
+            } else if let room = store.spaces.first(where: { $0.id == call.spaceId }) {
+                CallButtons(store: store, space: room)
+            }
+        }
     }
 
     private func matches(_ text: String) -> Bool {

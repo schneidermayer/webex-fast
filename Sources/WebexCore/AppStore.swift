@@ -70,6 +70,7 @@ public final class AppStore {
     public private(set) var startingCall = false
     public var canStartCall: Bool { activeCall == nil && !startingCall }
     public var incomingCall: CallSession?
+    public private(set) var recentCalls: [RecentCall] = []
     public var isCallMinimized = false
     public var searchQuery = ""
     public var searchResults: [Message] = []
@@ -513,13 +514,27 @@ public final class AppStore {
         guard canStartCall, var call = incomingCall else { return }
         call.isVideoOn = video
         call.kind = video ? .video : .audio
+        call.incoming = true
+        call.startedAt = .now
         incomingCall = nil
         activeCall = call
         isCallMinimized = false
     }
 
     public func declineIncomingCall() {
+        if let incomingCall { record(incomingCall, declined: true) }
         incomingCall = nil
+    }
+
+    private func record(_ call: CallSession, declined: Bool = false) {
+        let recent = RecentCall(call, declined: declined)
+        recentCalls.insert(recent, at: 0)
+        cache.record(recent)
+    }
+
+    public func clearCallHistory() {
+        recentCalls.removeAll()
+        cache.clearCalls()
     }
 
     public func toggleMute() {
@@ -539,6 +554,7 @@ public final class AppStore {
     }
 
     public func endCall() {
+        if let activeCall { record(activeCall) }
         activeCall = nil
         isCallMinimized = false
     }
@@ -592,6 +608,7 @@ public final class AppStore {
         teams = cache.loadTeams()
         spaces = cache.loadSpaces()
         meetings = cache.loadMeetings()
+        recentCalls = cache.recentCalls()
         drafts = cache.loadDrafts()
         favorites = cache.marks("favorite")
         muted = cache.marks("mute")
@@ -661,7 +678,7 @@ public final class AppStore {
             meetings.sort { $0.start < $1.start }
             cache.saveMeetings(meetings)
         case .incomingCall(let call):
-            incomingCall = call
+            if canStartCall { incomingCall = call }
         case .connected:
             connectionStatus = mode == .demo ? "Demo" : "Connected"
         case .disconnected(let reason):

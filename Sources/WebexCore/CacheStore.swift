@@ -73,6 +73,10 @@ public final class CacheStore: @unchecked Sendable {
                 state TEXT NOT NULL,
                 room_id TEXT
             );
+            CREATE TABLE IF NOT EXISTS calls (
+                id TEXT PRIMARY KEY,
+                payload TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS marks (
                 kind TEXT NOT NULL,
                 id TEXT NOT NULL,
@@ -201,6 +205,19 @@ public final class CacheStore: @unchecked Sendable {
             sqlite3_bind_int64(stmt, 4, Int64(limit))
         }, read: readMessage).reversed()
     }
+
+    func record(_ call: RecentCall) {
+        guard let data = try? JSONEncoder().encode(call) else { return }
+        executeBound("INSERT OR REPLACE INTO calls VALUES (?, ?)", call.id, String(decoding: data, as: UTF8.self))
+    }
+
+    func recentCalls() -> [RecentCall] {
+        rows("SELECT payload FROM calls ORDER BY rowid DESC") {
+            try? decoder.decode(RecentCall.self, from: Data(colText($0, 0).utf8))
+        }.compactMap { $0 }
+    }
+
+    func clearCalls() { executeBound("DELETE FROM calls") }
 
     func marks(_ kind: String) -> Set<String> {
         Set(rows("SELECT id FROM marks WHERE kind = ?", bind: { bind($0, 1, kind) }) { colText($0, 0) })
