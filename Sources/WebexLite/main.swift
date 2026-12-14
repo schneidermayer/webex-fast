@@ -2,6 +2,28 @@ import Darwin
 import Foundation
 import WebexCore
 
+private func git(_ arguments: String...) -> String? {
+    let process = Process()
+    process.executableURL = URL(filePath: "/usr/bin/git")
+    process.currentDirectoryURL = URL(filePath: #filePath).deletingLastPathComponent()
+    process.arguments = arguments
+    process.standardError = FileHandle.nullDevice
+    let output = Pipe()
+    process.standardOutput = output
+    do { try process.run() } catch { return nil }
+    let data = output.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    return process.terminationStatus == 0 ? String(decoding: data, as: UTF8.self).trimmed : nil
+}
+
+func appVersion() -> String {
+    if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String { return version }
+    if let description = git("describe", "--tags", "--long") {
+        return description.replacing(/^v|-g[0-9a-f]+$/, with: "")
+    }
+    return "0.1-\(git("rev-list", "--count", "HEAD") ?? "0")"
+}
+
 private func physicalFootprintMB() -> Double {
     var info = task_vm_info_data_t()
     var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
@@ -60,9 +82,10 @@ private extension Duration {
     }
 }
 
-if CommandLine.arguments.contains("--benchmark") {
+if CommandLine.arguments.contains("--version") {
+    print(appVersion())
+} else if CommandLine.arguments.contains("--benchmark") {
     try runBenchmark()
-    exit(0)
+} else {
+    WebexLiteApp.main()
 }
-
-WebexLiteApp.main()

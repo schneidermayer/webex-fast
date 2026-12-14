@@ -27,7 +27,7 @@ struct WebexLiteApp: App {
     @State private var panels = Panels()
     @State private var media = CallMedia()
     @AppStorage("appearance") private var appearance = "System"
-    private let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1-0"
+    private let version = appVersion()
 
     var body: some Scene {
         Window("webex-lite", id: "main") {
@@ -51,7 +51,7 @@ struct WebexLiteApp: App {
         .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .appTermination) {
-                Button("Quit webex-lite \(appVersion)") { NSApp.terminate(nil) }
+                Button("Quit webex-lite \(version)") { NSApp.terminate(nil) }
                     .keyboardShortcut("q")
             }
             CommandGroup(replacing: .appSettings) {

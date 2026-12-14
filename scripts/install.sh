@@ -3,17 +3,8 @@ set -eu
 
 cd "$(dirname "$0")/.."
 
-RAW_TAG=$(git describe --tags --abbrev=0 2>/dev/null || true)
-if [ -n "$RAW_TAG" ]; then
-  TAG="${RAW_TAG#v}"
-  COUNT=$(git rev-list "${RAW_TAG}..HEAD" --count)
-else
-  TAG="0.1"
-  COUNT=$(git rev-list --count HEAD 2>/dev/null || echo "0")
-fi
-VERSION="${TAG}-${COUNT}"
-
 swift build -c release --product webex-lite
+VERSION=$(.build/release/webex-lite --version)
 
 pkill -x webex-lite 2>/dev/null || true
 i=0
