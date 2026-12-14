@@ -6,79 +6,54 @@ public enum AppMode: Equatable, Sendable {
     case live
 }
 
-public enum NavSection: String, CaseIterable, Identifiable, Sendable {
-    case messaging = "Messaging"
-    case meetings = "Meetings"
-    case calling = "Calling"
-    case teams = "Teams"
-    case contacts = "Contacts"
-
-    public var id: Self { self }
-}
-
-public enum SpaceTab: String, CaseIterable, Sendable {
-    case all = "All"
-    case direct = "Direct"
-    case spaces = "Spaces"
-}
-
-public enum SpaceFilter: String, CaseIterable, Sendable {
-    case all = "All messages"
-    case unread = "Unread"
-    case favorites = "Favorites"
-    case drafts = "Drafts"
-    case muted = "Muted"
-}
-
 @MainActor
 @Observable
 public final class AppStore {
     public var mode: AppMode { backend is DemoBackend ? .demo : .live }
-    public private(set) var section: NavSection = .messaging
+
+    var back: [Visit] = []
+    var forward: [Visit] = []
+    public internal(set) var section: NavSection = .messaging
     public var tab: SpaceTab = .all
     public var filter: SpaceFilter = .all
-    public var revealMessageId: String?
-    public private(set) var history: (messages: [Message], anchor: String)?
-    private struct Visit: Equatable {
-        let section: NavSection
-        let room: String?
-    }
-    private var back: [Visit] = []
-    private var forward: [Visit] = []
-    private var current: Visit { Visit(section: section, room: selectedSpaceId) }
-    public var canGoBack: Bool { !back.isEmpty }
-    public var canGoForward: Bool { !forward.isEmpty }
-    public var me = Person(id: "u-local", displayName: "Local User", email: "")
-    public var teams: [Team] = []
-    public var spaces: [Space] = []
-    public private(set) var selectedSpaceId: String?
-    public private(set) var currentMessages: [Message] = []
-    public var drafts: [String: String] = [:]
+
+    public private(set) var me = Person(id: "u-local", displayName: "Local User", email: "")
+    public internal(set) var teams: [Team] = []
+    public internal(set) var spaces: [Space] = []
+    public internal(set) var selectedSpaceId: String?
+    public internal(set) var favorites = Set<String>()
+    public internal(set) var muted = Set<String>()
+
+    public internal(set) var currentMessages: [Message] = []
+    public internal(set) var drafts: [String: String] = [:]
     public var replyingTo: Message?
-    public private(set) var editingMessage: Message?
+    public internal(set) var editingMessage: Message?
     public var editText = ""
     public var attachments: [String: URL] = [:]
-    public private(set) var sending = Set<String>()
-    public private(set) var loading = Set<String>()
-    public private(set) var canLoadEarlier = false
-    private var loaded = Set<String>()
-    private static let pageSize = 100
-    public private(set) var favorites = Set<String>()
-    public private(set) var muted = Set<String>()
-    public private(set) var pinned = Set<String>()
-    public var meetings: [Meeting] = []
+    public internal(set) var sending = Set<String>()
+    public internal(set) var loading = Set<String>()
+    public internal(set) var canLoadEarlier = false
+    var loaded = Set<String>()
+    static let pageSize = 100
+    public internal(set) var pinned = Set<String>()
+
+    public var revealMessageId: String?
+    public internal(set) var history: (messages: [Message], anchor: String)?
+    public internal(set) var searchResults: [Message] = []
+
+    public internal(set) var meetings: [Meeting] = []
     public var activeCall: CallSession?
-    public private(set) var startingCall = false
-    public var canStartCall: Bool { activeCall == nil && !startingCall }
+    public internal(set) var startingCall = false
+    public var canStartCall: Bool { activeCall == nil && incomingCall == nil && !startingCall }
     public var incomingCall: CallSession?
-    public private(set) var recentCalls: [RecentCall] = []
+    public internal(set) var recentCalls: [RecentCall] = []
     public var isCallMinimized = false
-    public var searchResults: [Message] = []
+
     public private(set) var connectionStatus = ConnectionStatus.connecting
     public var errorBanner: String?
 
     private var backend: any WebexBackend
-    private var cache: CacheStore
+    private(set) var cache: CacheStore
     public private(set) var hasKeychainToken = false
     private let directory: URL
     private var accountFile: URL { directory.appending(path: "account.json") }
@@ -91,47 +66,6 @@ public final class AppStore {
     }
 
     deinit { eventTask?.cancel() }
-
-    public var selectedSpace: Space? {
-        spaces.first { $0.id == selectedSpaceId }
-    }
-
-    public var matchingSpaces: [Space] {
-        spaces.filter { space in
-            if tab == .direct && space.kind != .direct { return false }
-            if tab == .spaces && space.kind == .direct { return false }
-            return switch filter {
-            case .all: true
-            case .unread: space.unreadCount > 0
-            case .favorites: favorites.contains(space.id)
-            case .drafts: drafts[space.id]?.trimmed.isEmpty == false
-            case .muted: muted.contains(space.id)
-            }
-        }
-    }
-
-    public var unreadCount: Int {
-        spaces.reduce(0) { muted.contains($1.id) ? $0 : $0 + $1.unreadCount }
-    }
-
-    public func favorite(_ roomId: String) {
-        favorites.formSymmetricDifference([roomId])
-        cache.mark("favorite", id: roomId, enabled: favorites.contains(roomId))
-    }
-
-    public func mute(_ roomId: String) {
-        muted.formSymmetricDifference([roomId])
-        cache.mark("mute", id: roomId, enabled: muted.contains(roomId))
-    }
-
-    public func pin(_ message: Message) {
-        pinned.formSymmetricDifference([message.id])
-        cache.mark("pin", id: message.id, enabled: pinned.contains(message.id))
-    }
-
-    public func pins(in roomId: String) -> [Message] {
-        cache.pinnedMessages(roomId: roomId)
-    }
 
     public func bootstrap(forceDemo: Bool = false) async {
         guard eventTask == nil else { return }
@@ -214,444 +148,6 @@ public final class AppStore {
         await switchToDemo()
     }
 
-    public func syncAll(user: Person? = nil) async {
-        errorBanner = nil
-        let session = cache
-        async let groups = perform { try await $0.listTeams() }
-        async let schedule = perform { try await $0.listMeetings() }
-        async let rooms = perform { try await $0.listSpaces() }
-
-        if let user { me = user }
-        else if let profile = await perform({ try await $0.me() }) { me = profile }
-        if let rooms = await rooms, session === cache {
-            apply(rooms)
-            if connectionStatus != .polling { connectionStatus = mode == .demo ? .demo : .connected }
-            if let id = selectedSpaceId { await loadMessages(for: id) }
-        }
-        if let groups = await groups, session === cache, groups != teams {
-            teams = groups
-            cache.saveTeams(teams)
-        }
-        if let schedule = await schedule, session === cache, schedule != meetings {
-            meetings = schedule
-            cache.saveMeetings(meetings)
-        }
-    }
-
-    private func apply(_ rooms: [Space]) {
-        let previous = Dictionary(spaces.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var seen = Set<String>()
-        let refreshed = rooms.compactMap { room -> Space? in
-            guard seen.insert(room.id).inserted else { return nil }
-            guard let old = previous[room.id] else { return room }
-            var space = room
-            if room.members.isEmpty { space.members = old.members }
-            space.unreadCount = old.unreadCount
-            if room.lastActivity > old.lastActivity {
-                loaded.remove(room.id)
-                if !isReading(room.id) { space.unreadCount += 1 }
-            }
-            return space
-        }
-        if spaces != refreshed {
-            spaces = refreshed
-            cache.saveSpaces(spaces)
-        }
-        if selectedSpace == nil { openRoom(spaces.first?.id) }
-        if let id = selectedSpaceId, isReading(id) { markRead(id) }
-    }
-
-    private func isReading(_ id: String) -> Bool {
-        id == selectedSpaceId && (section == .messaging || section == .teams && selectedSpace?.kind == .channel) && (activeCall == nil || isCallMinimized)
-    }
-
-    public func markRead(_ id: String, unread: Bool = false) {
-        guard let index = spaces.firstIndex(where: { $0.id == id }), (spaces[index].unreadCount > 0) != unread else { return }
-        spaces[index].unreadCount = unread ? 1 : 0
-        cache.saveSpaces([spaces[index]], replacingAll: false)
-    }
-
-    public func navigate(_ destination: NavSection) async {
-        await visit(Visit(section: destination, room: selectedSpaceId))
-    }
-
-    public func selectSpace(_ space: Space, inTeams: Bool = false) async {
-        await visit(Visit(section: inTeams ? .teams : .messaging, room: space.id))
-    }
-
-    public func stepBack() async {
-        guard let last = back.popLast() else { return }
-        forward.append(current)
-        await visit(last, recording: false)
-    }
-
-    public func stepForward() async {
-        guard let next = forward.popLast() else { return }
-        back.append(current)
-        await visit(next, recording: false)
-    }
-
-    private func visit(_ destination: Visit, recording: Bool = true) async {
-        if recording && current != destination {
-            back.append(current)
-            forward.removeAll()
-        }
-        section = destination.section
-        history = nil
-        if activeCall != nil { isCallMinimized = true }
-        guard section == .messaging || section == .teams else { return }
-        let id = destination.room ?? selectedSpaceId
-        let available = section == .teams ? spaces.filter { $0.kind == .channel } : spaces
-        guard let room = available.first(where: { $0.id == id }) ?? available.first else { return }
-        if selectedSpaceId != room.id { openRoom(room.id) }
-        if tab != .all && (tab == .direct) != (room.kind == .direct) { tab = .all }
-        markRead(room.id)
-        if !loaded.contains(room.id) { await loadMessages(for: room.id) }
-    }
-
-    private func openRoom(_ id: String?) {
-        selectedSpaceId = id
-        beginEditing(nil)
-        revealMessageId = nil
-        history = nil
-        currentMessages = id.map { cache.loadMessages(roomId: $0, limit: Self.pageSize) } ?? []
-        canLoadEarlier = currentMessages.count == Self.pageSize
-    }
-
-    public func reveal(_ message: Message) async {
-        guard let space = spaces.first(where: { $0.id == message.roomId }) else { return }
-        await selectSpace(space)
-        guard selectedSpaceId == space.id else { return }
-        if currentMessages.contains(where: { $0.id == message.id }) {
-            revealMessageId = message.id
-        } else {
-            browse(around: message)
-        }
-    }
-
-    public func browse(around message: Message?) {
-        guard let message else {
-            history = nil
-            revealMessageId = nil
-            return
-        }
-        let older = cache.loadMessages(roomId: message.roomId, before: message, limit: 25)
-        let newer = cache.loadMessages(roomId: message.roomId, after: message, limit: 25)
-        history = (older + [message] + newer, message.id)
-        revealMessageId = message.id
-    }
-
-    @discardableResult
-    public func loadMessages(for roomId: String, earlier: Bool = false) async -> Message? {
-        guard !earlier || selectedSpaceId == roomId, loading.insert(roomId).inserted else { return nil }
-        let session = cache
-        defer { if session === cache { loading.remove(roomId) } }
-
-        let previous = selectedSpaceId == roomId ? currentMessages : cache.loadMessages(roomId: roomId, limit: Self.pageSize)
-        let before = earlier ? previous.first : nil
-        let page = connectionStatus == .offline ? nil : await perform {
-            try await $0.listMessages(roomId: roomId, before: before?.id, max: Self.pageSize)
-        }
-        guard session === cache else { return nil }
-
-        if earlier {
-            let batch = page ?? cache.loadMessages(roomId: roomId, before: before, limit: Self.pageSize)
-            if page != nil { cache.saveMessages(batch) }
-            guard selectedSpaceId == roomId, currentMessages.first?.id == before?.id else { return nil }
-            let ids = Set(currentMessages.map(\.id))
-            currentMessages.insert(contentsOf: batch.filter { !ids.contains($0.id) }, at: 0)
-            canLoadEarlier = batch.count == Self.pageSize
-            return nil
-        }
-
-        guard let page else { return nil }
-        loaded.insert(roomId)
-        if selectedSpaceId == roomId && currentMessages.count <= Self.pageSize {
-            canLoadEarlier = page.count == Self.pageSize
-        }
-        guard previous != page else { return page.last }
-        let ids = Set(page.map(\.id))
-        let oldest = page.count == Self.pageSize ? page.first?.created : nil
-        for message in previous where message.created > (oldest ?? .distantPast) && !ids.contains(message.id) {
-            removeMessage(message.id, from: roomId)
-        }
-        let old = Dictionary(uniqueKeysWithValues: previous.map { ($0.id, $0) })
-        cache.saveMessages(page.filter { old[$0.id] != $0 })
-        if selectedSpaceId == roomId {
-            let kept = currentMessages.filter { !ids.contains($0.id) }
-            currentMessages = kept.isEmpty ? page : (kept + page).sorted { $0.created < $1.created }
-        }
-        return page.last
-    }
-
-    public func updateDraft(_ text: String, for roomId: String) {
-        guard drafts[roomId] != text else { return }
-        drafts[roomId] = text.isEmpty ? nil : text
-        cache.saveDraft(roomId: roomId, text: text)
-    }
-
-    public func beginEditing(_ message: Message?) {
-        editingMessage = message
-        editText = message?.text ?? ""
-        replyingTo = nil
-    }
-
-    public func download(_ url: URL) async -> Download? {
-        await perform { try await $0.download(url) }
-    }
-
-    public func submitComposer() async {
-        guard let roomId = selectedSpaceId, !sending.contains(roomId) else { return }
-        let text = editingMessage == nil ? drafts[roomId] ?? "" : editText
-        let file = editingMessage == nil ? attachments[roomId] : nil
-        guard !text.trimmed.isEmpty || file != nil else { return }
-        let session = cache
-        sending.insert(roomId)
-        defer { if session === cache { sending.remove(roomId) } }
-
-        if let editing = editingMessage {
-            if await editMessage(editing, newText: text.trimmed), editingMessage == editing, text == editText {
-                beginEditing(nil)
-            }
-            return
-        }
-
-        let reply = replyingTo
-        let parent = reply?.parentId ?? reply?.id
-        guard let sent = await perform({
-            try await $0.sendMessage(to: .space(roomId), text: text.trimmed, parentId: parent, file: file)
-        }) else { return }
-        if selectedSpaceId == roomId { history = nil }
-        appendMessage(sent)
-        if drafts[roomId] == text { updateDraft("", for: roomId) }
-        if file != nil && attachments[roomId] == file { attachments[roomId] = nil }
-        if replyingTo == reply { replyingTo = nil }
-    }
-
-    @discardableResult
-    public func editMessage(_ message: Message, newText: String) async -> Bool {
-        guard message.personId == me.id, !newText.trimmed.isEmpty, let updated = await perform({
-            try await $0.editMessage(id: message.id, roomId: message.roomId, text: newText)
-        }) else { return false }
-        if let index = currentMessages.firstIndex(where: { $0.id == message.id }) {
-            currentMessages[index] = updated
-        }
-        if let index = history?.messages.firstIndex(where: { $0.id == message.id }) { history?.messages[index] = updated }
-        if let index = searchResults.firstIndex(where: { $0.id == message.id }) { searchResults[index] = updated }
-        cache.saveMessages([updated])
-        return true
-    }
-
-    public func deleteMessage(_ message: Message) async {
-        guard message.personId == me.id, await perform({
-            try await $0.deleteMessage(id: message.id, roomId: message.roomId)
-        }) != nil else { return }
-        removeMessage(message.id, from: message.roomId)
-    }
-
-    private func removeMessage(_ id: String, from roomId: String) {
-        if history?.anchor == id { history = nil }
-        history?.messages.removeAll { $0.id == id }
-        searchResults.removeAll { $0.id == id }
-        if replyingTo?.id == id { replyingTo = nil }
-        if editingMessage?.id == id { beginEditing(nil) }
-        if roomId == selectedSpaceId { currentMessages.removeAll { $0.id == id } }
-        if pinned.remove(id) != nil { cache.mark("pin", id: id, enabled: false) }
-        cache.deleteMessage(id: id)
-    }
-
-    private func perform<T>(_ action: (any WebexBackend) async throws -> T) async -> T? {
-        let session = cache
-        do {
-            let value = try await action(backend)
-            return session === cache ? value : nil
-        } catch {
-            guard session === cache, !Task.isCancelled else { return nil }
-            if let error = error as? URLError, error.isOffline {
-                connectionStatus = .offline
-            } else {
-                if case WebexError.unauthorized = error { connectionStatus = .signIn }
-                errorBanner = error.localizedDescription
-            }
-            return nil
-        }
-    }
-
-    public func createTeam(name: String) async -> Team? {
-        guard !name.trimmed.isEmpty, let team = await perform({ try await $0.createTeam(name: name.trimmed) }) else {
-            return nil
-        }
-        teams.append(team)
-        cache.saveTeams(teams)
-        return team
-    }
-
-    public func sendDirect(to email: String, text: String) async -> Bool {
-        let email = email.trimmed
-        guard email.isEmail, !text.trimmed.isEmpty,
-              let message = await perform({ try await $0.sendMessage(to: .email(email), text: text.trimmed, parentId: nil, file: nil) })
-        else { return false }
-
-        let session = cache
-        var room = spaces.first { $0.id == message.roomId }
-        if room == nil { room = await perform { try await $0.space(id: message.roomId) } }
-        guard session === cache else { return false }
-        let space = room ?? Space(id: message.roomId, title: email, kind: .direct)
-        upsertSpace(space)
-        await selectSpace(space)
-        if session === cache { appendMessage(message) }
-        return true
-    }
-
-    public func createSpace(title: String, teamId: String? = nil, inviteEmail: String = "") async -> Bool {
-        let email = inviteEmail.trimmed
-        guard !title.trimmed.isEmpty, email.isEmpty || email.isEmail,
-              let space = await perform({ try await $0.createSpace(title: title.trimmed, teamId: teamId) })
-        else { return false }
-        let session = cache
-        upsertSpace(space)
-        loaded.insert(space.id)
-        await selectSpace(space)
-        if session === cache && !email.isEmpty { await invite(email, to: space.id) }
-        return true
-    }
-
-    public func loadMembers(of roomId: String) async {
-        guard let people = await perform({ try await $0.members(roomId: roomId) }),
-              var room = spaces.first(where: { $0.id == roomId }) else { return }
-        room.members = people
-        upsertSpace(room)
-    }
-
-    @discardableResult
-    public func invite(_ email: String, to roomId: String) async -> Bool {
-        guard email.trimmed.isEmail, spaces.contains(where: { $0.id == roomId && $0.kind != .direct }),
-              let person = await perform({ try await $0.invite(email: email.trimmed, roomId: roomId) }),
-              var room = spaces.first(where: { $0.id == roomId }) else { return false }
-        if !room.members.contains(where: { $0.id == person.id }) { room.members.append(person) }
-        upsertSpace(room)
-        return true
-    }
-
-    @discardableResult
-    public func createMeeting(_ plan: MeetingPlan, joinImmediately: Bool = false) async -> Bool {
-        guard !plan.title.isEmpty, plan.start < plan.end, plan.invitees.allSatisfy(\.isEmail),
-              !joinImmediately || canStartCall else { return false }
-        let session = cache
-        if joinImmediately { startingCall = true }
-        defer { if joinImmediately && session === cache { startingCall = false } }
-        guard let meeting = await perform({ try await $0.createMeeting(plan) }) else { return false }
-        meetings.append(meeting)
-        meetings.sort { $0.start < $1.start }
-        cache.saveMeetings(meetings)
-        if joinImmediately, let call = await perform({ try await $0.joinMeeting(meeting, video: true) }) {
-            activeCall = call
-            isCallMinimized = false
-        }
-        return true
-    }
-
-    public func deleteMeeting(_ meeting: Meeting) async {
-        guard await perform({ try await $0.deleteMeeting(id: meeting.id) }) != nil else { return }
-        meetings.removeAll { $0.id == meeting.id }
-        cache.saveMeetings(meetings)
-    }
-
-    public func startCall(in space: Space, video: Bool) async {
-        await start { try await $0.startCall(space: space, video: video) }
-    }
-
-    public func joinLink(_ url: URL) {
-        guard url.isWebexMeeting, canStartCall else { return }
-        activeCall = CallSession(title: "Webex meeting", kind: .meeting, webLink: url)
-        isCallMinimized = false
-    }
-
-    public func joinMeeting(_ meeting: Meeting, video: Bool) async {
-        await start { try await $0.joinMeeting(meeting, video: video) }
-    }
-
-    private func start(_ action: (any WebexBackend) async throws -> CallSession) async {
-        guard canStartCall else { return }
-        let session = cache
-        startingCall = true
-        defer { if session === cache { startingCall = false } }
-        guard let call = await perform(action) else { return }
-        activeCall = call
-        isCallMinimized = false
-    }
-
-    public func acceptIncomingCall(video: Bool) {
-        guard canStartCall, var call = incomingCall else { return }
-        call.isVideoOn = video
-        call.kind = video ? .video : .audio
-        call.incoming = true
-        call.startedAt = .now
-        incomingCall = nil
-        activeCall = call
-        isCallMinimized = false
-    }
-
-    public func declineIncomingCall() {
-        if let incomingCall { record(incomingCall, declined: true) }
-        incomingCall = nil
-    }
-
-    private func record(_ call: CallSession, declined: Bool = false) {
-        let recent = RecentCall(call, declined: declined)
-        recentCalls.insert(recent, at: 0)
-        cache.record(recent)
-    }
-
-    public func clearCallHistory() {
-        recentCalls.removeAll()
-        cache.clearCalls()
-    }
-
-    public func toggleMute() {
-        activeCall?.isMuted.toggle()
-    }
-
-    public func toggleVideo() {
-        activeCall?.isVideoOn.toggle()
-    }
-
-    public func toggleScreenShare() {
-        activeCall?.isScreenSharing.toggle()
-    }
-
-    public func toggleHandRaise() {
-        activeCall?.isHandRaised.toggle()
-    }
-
-    public func endCall() {
-        if let activeCall { record(activeCall) }
-        activeCall = nil
-        isCallMinimized = false
-    }
-
-    // MARK: - Search & Demo Helpers
-
-    public func search(_ query: String, inRoomOnly: Bool = false) {
-        guard !query.trimmed.isEmpty else { searchResults = []; return }
-        let ids = Set(spaces.map(\.id))
-        searchResults = cache.searchMessages(query: query, roomId: inRoomOnly ? selectedSpaceId : nil)
-            .filter { ids.contains($0.roomId) }
-    }
-
-    public func triggerDemoIncomingMessage() async {
-        guard let demo = backend as? DemoBackend else { return }
-        let other = spaces.first { $0.id != selectedSpaceId }?.id ?? selectedSpaceId
-        await demo.injectIncomingMessage(roomId: other)
-    }
-
-    public func triggerDemoIncomingCall() async {
-        guard let demo = backend as? DemoBackend else { return }
-        await demo.simulateIncomingCall(video: true)
-    }
-
-    // MARK: - Sessions and events
-
     private func startSession(user: Person? = nil, offline: Bool = false) async {
         eventTask?.cancel()
         connectionStatus = offline ? .offline : .connecting
@@ -698,6 +194,30 @@ public final class AppStore {
                 guard let self, !Task.isCancelled else { return }
                 await self.handle(event)
             }
+        }
+    }
+
+    public func syncAll(user: Person? = nil) async {
+        errorBanner = nil
+        let session = cache
+        async let groups = perform { try await $0.listTeams() }
+        async let schedule = perform { try await $0.listMeetings() }
+        async let rooms = perform { try await $0.listSpaces() }
+
+        if let user { me = user }
+        else if let profile = await perform({ try await $0.me() }) { me = profile }
+        if let rooms = await rooms, session === cache {
+            apply(rooms)
+            if connectionStatus != .polling { connectionStatus = mode == .demo ? .demo : .connected }
+            if let id = selectedSpaceId { await loadMessages(for: id) }
+        }
+        if let groups = await groups, session === cache, groups != teams {
+            teams = groups
+            cache.saveTeams(teams)
+        }
+        if let schedule = await schedule, session === cache, schedule != meetings {
+            meetings = schedule
+            cache.saveMeetings(meetings)
         }
     }
 
@@ -751,30 +271,31 @@ public final class AppStore {
         }
     }
 
-    private func appendMessage(_ message: Message) {
-        let roomId = message.roomId
-        if roomId == selectedSpaceId {
-            guard !currentMessages.contains(where: { $0.id == message.id }) else { return }
-            currentMessages.append(message)
+    func perform<T>(_ action: (any WebexBackend) async throws -> T) async -> T? {
+        let session = cache
+        do {
+            let value = try await action(backend)
+            return session === cache ? value : nil
+        } catch {
+            guard session === cache, !Task.isCancelled else { return nil }
+            if let error = error as? URLError, error.isOffline {
+                connectionStatus = .offline
+            } else {
+                if case WebexError.unauthorized = error { connectionStatus = .signIn }
+                errorBanner = error.localizedDescription
+            }
+            return nil
         }
-        cache.saveMessages([message])
-
-        guard var space = spaces.first(where: { $0.id == roomId }) else { return }
-        if !isReading(roomId) && message.personId != me.id {
-            space.unreadCount += 1
-        }
-        space.lastActivity = max(space.lastActivity, message.created)
-        upsertSpace(space)
     }
 
-    private func upsertSpace(_ space: Space) {
-        if let idx = spaces.firstIndex(where: { $0.id == space.id }) {
-            guard spaces[idx] != space else { return }
-            spaces[idx] = space
-        } else {
-            spaces.append(space)
-        }
-        spaces.sort { $0.lastActivity > $1.lastActivity }
-        cache.saveSpaces([space], replacingAll: false)
+    public func triggerDemoIncomingMessage() async {
+        guard let demo = backend as? DemoBackend else { return }
+        let other = spaces.first { $0.id != selectedSpaceId }?.id ?? selectedSpaceId
+        await demo.injectIncomingMessage(roomId: other)
+    }
+
+    public func triggerDemoIncomingCall() async {
+        guard let demo = backend as? DemoBackend else { return }
+        await demo.simulateIncomingCall(video: true)
     }
 }
