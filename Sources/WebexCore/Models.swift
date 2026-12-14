@@ -1,10 +1,16 @@
 import Foundation
 
+private extension String {
+    var initials: String {
+        String(split(separator: " ").prefix(2).compactMap(\.first)).uppercased()
+    }
+}
+
 public enum PresenceStatus: String, Sendable, Codable, CaseIterable {
     case active, busy, away, offline
 }
 
-public struct Person: Identifiable, Equatable, Hashable, Sendable, Codable {
+public struct Person: Identifiable, Hashable, Sendable, Codable {
     public let id: String
     public var displayName: String
     public var email: String
@@ -18,12 +24,11 @@ public struct Person: Identifiable, Equatable, Hashable, Sendable, Codable {
     }
 
     public var initials: String {
-        let parts = displayName.split(separator: " ")
-        return parts.prefix(2).compactMap(\.first).map(String.init).joined().uppercased()
+        displayName.initials
     }
 }
 
-public struct Team: Identifiable, Equatable, Hashable, Sendable, Codable {
+public struct Team: Identifiable, Hashable, Sendable, Codable {
     public let id: String
     public var name: String
 
@@ -37,7 +42,7 @@ public enum SpaceKind: String, Sendable, Codable, CaseIterable {
     case direct, group, channel
 }
 
-public struct Space: Identifiable, Equatable, Hashable, Sendable, Codable {
+public struct Space: Identifiable, Hashable, Sendable, Codable {
     public let id: String
     public var title: String
     public var kind: SpaceKind
@@ -68,7 +73,7 @@ public struct Space: Identifiable, Equatable, Hashable, Sendable, Codable {
     }
 }
 
-public struct Message: Identifiable, Equatable, Hashable, Sendable, Codable {
+public struct Message: Identifiable, Hashable, Sendable, Codable {
     public let id: String
     public let roomId: String
     public let parentId: String?
@@ -106,7 +111,7 @@ public enum MeetingState: String, Sendable, Codable {
     case scheduled, inProgress, ended
 }
 
-public struct Meeting: Identifiable, Equatable, Hashable, Sendable, Codable {
+public struct Meeting: Identifiable, Hashable, Sendable, Codable {
     public let id: String
     public var title: String
     public var start: Date
@@ -144,7 +149,7 @@ public enum CallKind: String, Sendable, Codable {
     case audio, video, meeting
 }
 
-public struct CallParticipant: Identifiable, Equatable, Hashable, Sendable, Codable {
+public struct CallParticipant: Identifiable, Hashable, Sendable, Codable {
     public let id: String
     public var name: String
     public var isSelf: Bool
@@ -152,6 +157,8 @@ public struct CallParticipant: Identifiable, Equatable, Hashable, Sendable, Coda
     public var isVideoOn: Bool
     public var isSpeaking: Bool
     public var isScreenSharing: Bool
+
+    public var initials: String { name.initials }
 
     public init(
         id: String,
@@ -181,9 +188,16 @@ public struct CallSession: Identifiable, Equatable, Sendable {
     public var webLink: URL?
     public let startedAt: Date
     public var participants: [CallParticipant]
-    public var isMuted: Bool
-    public var isVideoOn: Bool
-    public var isScreenSharing: Bool
+    private var selfIndex: Int? { participants.firstIndex(where: \.isSelf) }
+    public var isMuted: Bool {
+        didSet { if let selfIndex { participants[selfIndex].isMuted = isMuted } }
+    }
+    public var isVideoOn: Bool {
+        didSet { if let selfIndex { participants[selfIndex].isVideoOn = isVideoOn } }
+    }
+    public var isScreenSharing: Bool {
+        didSet { if let selfIndex { participants[selfIndex].isScreenSharing = isScreenSharing } }
+    }
     public var isHandRaised: Bool
 
     public init(

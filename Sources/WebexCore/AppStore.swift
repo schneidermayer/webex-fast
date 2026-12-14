@@ -39,12 +39,14 @@ public final class AppStore {
 
     private var backend: any WebexBackend
     private var cache: CacheStore
-    private var eventTask: Task<Void, Never>?
+    @ObservationIgnored private var eventTask: Task<Void, Never>?
 
     public init(backend: (any WebexBackend)? = nil, cache: CacheStore? = nil) {
         self.backend = backend ?? DemoBackend()
-        self.cache = (try? cache ?? CacheStore(path: ":memory:")) ?? (try! CacheStore(path: ":memory:"))
+        self.cache = cache ?? (try! CacheStore())
     }
+
+    deinit { eventTask?.cancel() }
 
     public var selectedSpace: Space? {
         spaces.first { $0.id == selectedSpaceId }
@@ -67,18 +69,22 @@ public final class AppStore {
     public func bootstrap(forceDemo: Bool = false) async {
         if !forceDemo, let token = ProcessInfo.processInfo.environment["WEBEX_ACCESS_TOKEN"] ?? KeychainToken.load(), !token.isEmpty {
             await connectLive(token: token, persistToken: false)
+        } else if mode == .demo, backend is DemoBackend {
+            await startSession()
         } else {
             await switchToDemo()
         }
     }
 
     public func switchToDemo() async {
-        eventTask?.cancel()
-        mode = .demo
-        backend = DemoBackend()
-        cache = (try? CacheStore(path: ":memory:")) ?? cache
-        await syncAll()
-        startEventLoop()
+        do {
+            cache = try CacheStore()
+            backend = DemoBackend()
+            mode = .demo
+            await startSession()
+        } catch {
+            errorBanner = error.localizedDescription
+        }
     }
 
     public func connectLive(token: String, persistToken: Bool = true) async {
@@ -87,64 +93,69 @@ public final class AppStore {
             errorBanner = "Paste a valid Webex access token."
             return
         }
-        eventTask?.cancel()
         errorBanner = nil
         connectionStatus = "Connecting to Webex…"
 
         let api = WebexAPI(token: trimmed)
+        let previous = cache
         do {
             let user = try await api.me()
+            guard cache === previous else { return }
+            cache = try CacheStore(path: CacheStore.defaultPath(accountId: user.id))
             if persistToken { KeychainToken.save(trimmed) }
             mode = .live
-            me = user
             backend = api
-            cache = (try? CacheStore(path: CacheStore.defaultPath(accountId: user.id))) ?? cache
-            loadFromCache()
-            await syncAll()
-            startEventLoop()
+            await startSession(user: user)
         } catch {
+            guard cache === previous else { return }
             errorBanner = error.localizedDescription
-            connectionStatus = "Auth failed"
+            connectionStatus = "Connection failed"
         }
     }
 
     public func signOut() async {
         KeychainToken.delete()
-        activeCall = nil
-        incomingCall = nil
         await switchToDemo()
     }
 
-    public func syncAll() async {
+    public func syncAll(user: Person? = nil) async {
+        let session = cache
+        let backend = self.backend
         do {
-            async let meReq = backend.me()
             async let teamsReq = backend.listTeams()
             async let spacesReq = backend.listSpaces()
             async let meetingsReq = backend.listMeetings()
 
-            me = try await meReq
-            teams = try await teamsReq
-            spaces = try await spacesReq
-            meetings = try await meetingsReq
-            connectionStatus = mode == .demo ? "Demo (Local)" : "Connected"
+            let profile = if let user { user } else { try await backend.me() }
+            guard cache === session else { return }
+            me = profile
+            let rooms = try await (teamsReq, spacesReq)
+            guard cache === session else { return }
+            (teams, spaces) = rooms
+            let schedule = try await meetingsReq
+            guard cache === session else { return }
+            meetings = schedule
+            handle(.connected)
 
             cache.saveTeams(teams)
             cache.saveSpaces(spaces)
             cache.saveMeetings(meetings)
 
-            if selectedSpaceId == nil || !spaces.contains(where: { $0.id == selectedSpaceId }) {
+            if selectedSpace == nil {
                 selectedSpaceId = spaces.first?.id
             }
             if let sid = selectedSpaceId {
                 await loadMessages(for: sid)
             }
         } catch {
+            guard cache === session else { return }
             errorBanner = error.localizedDescription
         }
     }
 
     public func selectSpace(_ space: Space) async {
         selectedSpaceId = space.id
+        if !searchQuery.isEmpty { search(searchQuery, inRoomOnly: true) }
         replyingTo = nil
         editingMessage = nil
         switch space.kind {
@@ -152,28 +163,32 @@ public final class AppStore {
         case .group: section = .groups
         case .channel: section = .channels
         }
-        if let idx = spaces.firstIndex(where: { $0.id == space.id }) {
+        if let idx = spaces.firstIndex(where: { $0.id == space.id }), spaces[idx].unreadCount > 0 {
             spaces[idx].unreadCount = 0
-            cache.saveSpaces(spaces)
+            cache.saveSpaces([spaces[idx]], replacingAll: false)
         }
         await loadMessages(for: space.id)
     }
 
     public func loadMessages(for roomId: String) async {
+        let session = cache
         if messagesBySpace[roomId] == nil {
             let cached = cache.loadMessages(roomId: roomId)
             if !cached.isEmpty { messagesBySpace[roomId] = cached }
         }
         do {
             let fresh = try await backend.listMessages(roomId: roomId, max: 100)
+            guard cache === session, fresh != messagesBySpace[roomId] else { return }
             messagesBySpace[roomId] = fresh
             cache.saveMessages(fresh)
         } catch {
+            guard cache === session else { return }
             errorBanner = error.localizedDescription
         }
     }
 
     public func updateDraft(_ text: String, for roomId: String) {
+        guard drafts[roomId] != text else { return }
         drafts[roomId] = text
         cache.saveDraft(roomId: roomId, text: text)
     }
@@ -206,10 +221,7 @@ public final class AppStore {
     public func editMessage(_ message: Message, newText: String) async {
         do {
             let updated = try await backend.editMessage(id: message.id, roomId: message.roomId, text: newText)
-            if let idx = messagesBySpace[message.roomId]?.firstIndex(where: { $0.id == message.id }) {
-                messagesBySpace[message.roomId]?[idx] = updated
-            }
-            cache.saveMessages([updated])
+            handle(.messageUpdated(updated))
         } catch {
             errorBanner = error.localizedDescription
         }
@@ -218,8 +230,7 @@ public final class AppStore {
     public func deleteMessage(_ message: Message) async {
         do {
             try await backend.deleteMessage(id: message.id, roomId: message.roomId)
-            messagesBySpace[message.roomId]?.removeAll { $0.id == message.id }
-            cache.deleteMessage(id: message.id)
+            handle(.messageDeleted(id: message.id, roomId: message.roomId))
         } catch {
             errorBanner = error.localizedDescription
         }
@@ -257,9 +268,7 @@ public final class AppStore {
         guard !trimmed.isEmpty else { return }
         do {
             let meeting = try await backend.createMeeting(title: trimmed, start: start, durationMinutes: durationMinutes)
-            meetings.append(meeting)
-            meetings.sort { $0.start < $1.start }
-            cache.saveMeetings(meetings)
+            handle(.meetingUpdated(meeting))
             if joinImmediately {
                 await joinMeeting(meeting, video: true)
             }
@@ -302,9 +311,6 @@ public final class AppStore {
         guard var call = incomingCall else { return }
         call.isVideoOn = video
         call.kind = video ? .video : .audio
-        if let idx = call.participants.firstIndex(where: \.isSelf) {
-            call.participants[idx].isVideoOn = video
-        }
         incomingCall = nil
         activeCall = call
         isCallMinimized = false
@@ -315,29 +321,15 @@ public final class AppStore {
     }
 
     public func toggleMute() {
-        guard activeCall != nil else { return }
         activeCall?.isMuted.toggle()
-        let muted = activeCall?.isMuted ?? false
-        updateSelfParticipant { $0.isMuted = muted }
     }
 
     public func toggleVideo() {
-        guard activeCall != nil else { return }
         activeCall?.isVideoOn.toggle()
-        let on = activeCall?.isVideoOn ?? false
-        updateSelfParticipant { $0.isVideoOn = on }
     }
 
     public func toggleScreenShare() {
-        guard activeCall != nil else { return }
         activeCall?.isScreenSharing.toggle()
-        let sharing = activeCall?.isScreenSharing ?? false
-        updateSelfParticipant { $0.isScreenSharing = sharing }
-    }
-
-    private func updateSelfParticipant(_ mutate: (inout CallParticipant) -> Void) {
-        guard let idx = activeCall?.participants.firstIndex(where: \.isSelf) else { return }
-        mutate(&activeCall!.participants[idx])
     }
 
     public func toggleHandRaise() {
@@ -355,12 +347,7 @@ public final class AppStore {
 
     public func search(_ query: String, inRoomOnly: Bool = false) {
         searchQuery = query
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            searchResults = []
-            return
-        }
-        searchResults = cache.searchMessages(query: trimmed, roomId: inRoomOnly ? selectedSpaceId : nil)
+        searchResults = cache.searchMessages(query: query, roomId: inRoomOnly ? selectedSpaceId : nil)
     }
 
     public func triggerDemoIncomingMessage() async {
@@ -374,20 +361,30 @@ public final class AppStore {
         await demo.simulateIncomingCall(video: true)
     }
 
-    // MARK: - Private
+    // MARK: - Sessions and events
 
-    private func loadFromCache() {
+    private func startSession(user: Person? = nil) async {
+        eventTask?.cancel()
+        errorBanner = nil
+        activeCall = nil
+        incomingCall = nil
+        isCallMinimized = false
+        editingMessage = nil
+        replyingTo = nil
+        messagesBySpace = [:]
+        search("")
         teams = cache.loadTeams()
         spaces = cache.loadSpaces()
         meetings = cache.loadMeetings()
         drafts = cache.loadDrafts()
-        if selectedSpaceId == nil { selectedSpaceId = spaces.first?.id }
-        if let sid = selectedSpaceId {
-            messagesBySpace[sid] = cache.loadMessages(roomId: sid)
+        selectedSpaceId = spaces.first?.id
+        if let id = selectedSpaceId {
+            messagesBySpace[id] = cache.loadMessages(roomId: id)
         }
-    }
+        let session = cache
+        await syncAll(user: user)
+        guard cache === session else { return }
 
-    private func startEventLoop() {
         let stream = backend.events()
         eventTask = Task { [weak self] in
             for await event in stream {
@@ -401,12 +398,6 @@ public final class AppStore {
         switch event {
         case .messageReceived(let msg):
             appendMessage(msg)
-            if msg.roomId != selectedSpaceId, let idx = spaces.firstIndex(where: { $0.id == msg.roomId }) {
-                spaces[idx].unreadCount += 1
-                spaces[idx].lastActivity = msg.created
-                spaces.sort { $0.lastActivity > $1.lastActivity }
-                cache.saveSpaces(spaces)
-            }
         case .messageUpdated(let msg):
             if let idx = messagesBySpace[msg.roomId]?.firstIndex(where: { $0.id == msg.id }) {
                 messagesBySpace[msg.roomId]?[idx] = msg
@@ -419,6 +410,7 @@ public final class AppStore {
             upsertSpace(space)
         case .meetingUpdated(let meeting):
             if let idx = meetings.firstIndex(where: { $0.id == meeting.id }) {
+                guard meetings[idx] != meeting else { return }
                 meetings[idx] = meeting
             } else {
                 meetings.append(meeting)
@@ -434,27 +426,28 @@ public final class AppStore {
         }
     }
 
-    private func appendMessage(_ msg: Message) {
-        var list = messagesBySpace[msg.roomId] ?? []
-        if !list.contains(where: { $0.id == msg.id }) {
-            list.append(msg)
-            messagesBySpace[msg.roomId] = list
+    private func appendMessage(_ message: Message) {
+        let roomId = message.roomId
+        guard messagesBySpace[roomId]?.contains(where: { $0.id == message.id }) != true else { return }
+        messagesBySpace[roomId, default: []].append(message)
+        cache.saveMessages([message])
+
+        guard var space = spaces.first(where: { $0.id == roomId }) else { return }
+        if roomId != selectedSpaceId && message.personId != me.id {
+            space.unreadCount += 1
         }
-        cache.saveMessages([msg])
-        if let idx = spaces.firstIndex(where: { $0.id == msg.roomId }) {
-            spaces[idx].lastActivity = msg.created
-            spaces.sort { $0.lastActivity > $1.lastActivity }
-            cache.saveSpaces(spaces)
-        }
+        space.lastActivity = message.created
+        upsertSpace(space)
     }
 
     private func upsertSpace(_ space: Space) {
         if let idx = spaces.firstIndex(where: { $0.id == space.id }) {
+            guard spaces[idx] != space else { return }
             spaces[idx] = space
         } else {
-            spaces.insert(space, at: 0)
+            spaces.append(space)
         }
         spaces.sort { $0.lastActivity > $1.lastActivity }
-        cache.saveSpaces(spaces)
+        cache.saveSpaces([space], replacingAll: false)
     }
 }

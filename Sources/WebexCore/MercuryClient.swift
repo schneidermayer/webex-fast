@@ -1,6 +1,6 @@
 import Foundation
 
-final class MercuryClient: @unchecked Sendable {
+struct MercuryClient: Sendable {
     private static let wdmURL = URL(string: "https://wdm-a.wbx2.com/wdm/api/v1/devices")!
 
     private let token: String
@@ -38,7 +38,7 @@ final class MercuryClient: @unchecked Sendable {
         req.httpMethod = "POST"
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let payload: [String: Any] = [
+        let payload = [
             "deviceName": "webex-lite",
             "deviceType": "DESKTOP",
             "model": "macOS",
@@ -89,34 +89,34 @@ final class MercuryClient: @unchecked Sendable {
                 continue
             }
 
-            if let body = frame["data"] as? [String: Any],
-               let eventType = body["eventType"] as? String,
-               eventType.hasPrefix("conversation.activity"),
-               let activity = body["activity"] as? [String: Any],
-               let verb = activity["verb"] as? String,
-               let target = activity["target"] as? [String: Any],
-               let roomId = target["id"] as? String
-            {
-                let obj = activity["object"] as? [String: Any]
-                let actor = activity["actor"] as? [String: Any]
-                let id = (activity["id"] as? String) ?? UUID().uuidString
+            guard let body = frame["data"] as? [String: Any],
+                  let eventType = body["eventType"] as? String,
+                  eventType.hasPrefix("conversation.activity"),
+                  let activity = body["activity"] as? [String: Any],
+                  let verb = activity["verb"] as? String,
+                  let target = activity["target"] as? [String: Any],
+                  let roomId = target["id"] as? String
+            else { continue }
 
-                if verb == "delete" {
-                    onEvent(.messageDeleted(id: id, roomId: roomId))
-                } else if let text = obj?["displayName"] as? String ?? obj?["content"] as? String {
-                    let message = Message(
-                        id: id,
-                        roomId: roomId,
-                        parentId: (activity["parent"] as? [String: Any])?["id"] as? String,
-                        personId: (actor?["id"] as? String) ?? "unknown",
-                        personName: (actor?["displayName"] as? String) ?? "Webex User",
-                        personEmail: (actor?["emailAddress"] as? String) ?? "",
-                        text: text,
-                        created: .now
-                    )
-                    onEvent(.messageReceived(message))
-                }
+            let id = activity["id"] as? String ?? UUID().uuidString
+            if verb == "delete" {
+                onEvent(.messageDeleted(id: id, roomId: roomId))
+                continue
             }
+            guard let object = activity["object"] as? [String: Any],
+                  let text = object["displayName"] as? String ?? object["content"] as? String
+            else { continue }
+            let actor = activity["actor"] as? [String: Any]
+            let message = Message(
+                id: id,
+                roomId: roomId,
+                parentId: (activity["parent"] as? [String: Any])?["id"] as? String,
+                personId: actor?["id"] as? String ?? "unknown",
+                personName: actor?["displayName"] as? String ?? "Webex User",
+                personEmail: actor?["emailAddress"] as? String ?? "",
+                text: text
+            )
+            onEvent(.messageReceived(message))
         }
     }
 }

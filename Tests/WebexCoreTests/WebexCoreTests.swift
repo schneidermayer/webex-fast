@@ -86,7 +86,7 @@ struct WebexCoreTests {
     }
 
     @MainActor
-    @Test("AppStore supports chats, groups, channels, threads, edit, delete and unread routing")
+    @Test("AppStore supports chats, groups, channels, threads, edits, deletes and demo reset")
     func messagingAndSpacesFlow() async throws {
         let store = AppStore()
         await store.bootstrap(forceDemo: true)
@@ -122,10 +122,18 @@ struct WebexCoreTests {
 
         store.search("Root", inRoomOnly: true)
         #expect(store.searchResults.map(\.id) == [root.id])
+
+        store.replyingTo = root
+        store.updateDraft("Unsent", for: roomId)
+        await store.switchToDemo()
+        #expect(store.replyingTo == nil)
+        #expect(store.messagesBySpace[roomId] == nil)
+        #expect(store.drafts.isEmpty)
+        #expect(store.searchResults.isEmpty)
     }
 
     @MainActor
-    @Test("AppStore handles meetings, audio/video calls, controls and incoming call events")
+    @Test("AppStore handles meetings, audio/video calls, controls, unread counts and incoming events")
     func callsAndMeetingsFlow() async throws {
         let store = AppStore()
         await store.bootstrap(forceDemo: true)
@@ -144,6 +152,11 @@ struct WebexCoreTests {
         #expect(store.activeCall?.isVideoOn == false)
         #expect(store.activeCall?.isScreenSharing == true)
         #expect(store.activeCall?.isHandRaised == true)
+        let local = store.activeCall?.participants.first(where: \.isSelf)
+        let participant = try #require(local)
+        #expect(participant.isMuted)
+        #expect(!participant.isVideoOn)
+        #expect(participant.isScreenSharing)
 
         await store.endCall()
         #expect(store.activeCall == nil)
@@ -154,9 +167,16 @@ struct WebexCoreTests {
         #expect(store.activeCall?.spaceId == chat.id)
         await store.endCall()
 
+        let other = try #require(store.spaces.first { $0.id != store.selectedSpaceId })
+        await store.triggerDemoIncomingMessage()
         await store.triggerDemoIncomingCall()
-        try? await Task.sleep(for: .milliseconds(50))
+        let deadline = ContinuousClock.now + .seconds(1)
+        while store.incomingCall == nil && .now < deadline { await Task.yield() }
         #expect(store.incomingCall != nil)
+        #expect(store.spaces.first?.id == other.id)
+        #expect(store.spaces.first?.unreadCount == other.unreadCount + 1)
+        await store.selectSpace(other)
+        #expect(store.selectedSpace?.unreadCount == 0)
         store.acceptIncomingCall(video: true)
         #expect(store.incomingCall == nil)
         #expect(store.activeCall?.isVideoOn == true)
@@ -174,6 +194,7 @@ struct WebexCoreTests {
         let person = try WebexAPI.decodePerson(personJSON)
         #expect(person.displayName == "Hannes Schneidermayer")
         #expect(person.email == "hannes@inndevs.com")
+        #expect(person.initials == "HS")
 
         let roomsJSON = Data(#"{"items":[{"id":"r1","title":"Direct","type":"direct"},{"id":"r2","title":"Group","type":"group"},{"id":"r3","title":"eng","type":"group","teamId":"t1"}]}"#.utf8)
         let rooms = try WebexAPI.decodeRooms(roomsJSON)
@@ -183,10 +204,12 @@ struct WebexCoreTests {
         let msgs = try WebexAPI.decodeMessages(msgsJSON)
         #expect(msgs.first?.parentId == "m0")
         #expect(msgs.first?.text == "Ship it")
+        #expect(msgs.first?.created.ISO8601Format() == "2026-12-14T00:00:00Z")
 
         let meetingsJSON = Data(#"{"items":[{"id":"mt1","title":"Review","start":"2026-12-14T09:00:00Z","end":"2026-12-14T09:30:00Z","hostDisplayName":"Hannes","webLink":"https://meet.webex.com/m/1","state":"inProgress"}]}"#.utf8)
         let meetings = try WebexAPI.decodeMeetings(meetingsJSON)
         #expect(meetings.first?.state == .inProgress)
+        #expect(meetings.first?.start.ISO8601Format() == "2026-12-14T09:00:00Z")
         #expect(meetings.first?.webLink?.absoluteString == "https://meet.webex.com/m/1")
     }
 }

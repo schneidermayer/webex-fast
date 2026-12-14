@@ -20,20 +20,24 @@ public protocol WebexBackend: Sendable {
     func events() -> AsyncStream<WebexEvent>
 }
 
+public extension WebexBackend {
+    func endCall(_ session: CallSession) async {}
+}
+
 public enum KeychainToken {
-    private static let service = "com.schneidermayer.webex-lite"
-    private static let account = "access-token"
+    private static var query: [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.schneidermayer.webex-lite",
+            kSecAttrAccount as String: "access-token",
+        ]
+    }
 
     public static func load() -> String? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
+        var attrs = query
+        attrs[kSecReturnData as String] = true
         var result: AnyObject?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+        guard SecItemCopyMatching(attrs as CFDictionary, &result) == errSecSuccess,
               let data = result as? Data
         else { return nil }
         return String(data: data, encoding: .utf8)
@@ -41,23 +45,17 @@ public enum KeychainToken {
 
     @discardableResult
     public static func save(_ token: String) -> Bool {
-        delete()
-        let attrs: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecValueData as String: Data(token.utf8),
-        ]
+        let data = Data(token.utf8)
+        let change = [kSecValueData as String: data]
+        let status = SecItemUpdate(query as CFDictionary, change as CFDictionary)
+        guard status == errSecItemNotFound else { return status == errSecSuccess }
+        var attrs = query
+        attrs[kSecValueData as String] = data
         return SecItemAdd(attrs as CFDictionary, nil) == errSecSuccess
     }
 
     @discardableResult
     public static func delete() -> Bool {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
         let status = SecItemDelete(query as CFDictionary)
         return status == errSecSuccess || status == errSecItemNotFound
     }

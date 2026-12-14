@@ -1,6 +1,6 @@
 import Foundation
 
-public final class WebexAPI: WebexBackend, @unchecked Sendable {
+public final class WebexAPI: WebexBackend {
     public static let defaultBaseURL = URL(string: "https://webexapis.com/v1")!
 
     private let token: String
@@ -14,23 +14,22 @@ public final class WebexAPI: WebexBackend, @unchecked Sendable {
     }
 
     public func me() async throws -> Person {
-        let dto: PersonDTO = try await request("GET", path: "people/me")
-        return dto.model
+        let data = try await send("GET", path: "people/me")
+        return try Self.decodePerson(data)
     }
 
     public func listTeams() async throws -> [Team] {
-        let res: ItemsDTO<TeamDTO> = try await request("GET", path: "teams", query: ["max": "100"])
-        return res.items.map { Team(id: $0.id, name: $0.name) }
+        let res: ItemsDTO<Team> = try await request("GET", path: "teams", query: ["max": "100"])
+        return res.items
     }
 
     public func listSpaces() async throws -> [Space] {
-        let res: ItemsDTO<RoomDTO> = try await request("GET", path: "rooms", query: ["sortBy": "lastactivity", "max": "100"])
-        return res.items.map(\.model)
+        let data = try await send("GET", path: "rooms", query: ["sortBy": "lastactivity", "max": "100"])
+        return try Self.decodeRooms(data)
     }
 
     public func createTeam(name: String) async throws -> Team {
-        let dto: TeamDTO = try await request("POST", path: "teams", body: ["name": name])
-        return Team(id: dto.id, name: dto.name)
+        try await request("POST", path: "teams", body: ["name": name])
     }
 
     public func createSpace(title: String, kind: SpaceKind, teamId: String?, inviteEmail: String?) async throws -> Space {
@@ -46,7 +45,7 @@ public final class WebexAPI: WebexBackend, @unchecked Sendable {
         if let teamId, kind == .channel { payload["teamId"] = teamId }
         let room: RoomDTO = try await request("POST", path: "rooms", body: payload)
         if let email = inviteEmail, !email.isEmpty {
-            let _: EmptyDTO = try await request("POST", path: "memberships", body: [
+            try await send("POST", path: "memberships", body: [
                 "roomId": room.id,
                 "personEmail": email,
             ])
@@ -55,10 +54,8 @@ public final class WebexAPI: WebexBackend, @unchecked Sendable {
     }
 
     public func listMessages(roomId: String, max: Int = 50) async throws -> [Message] {
-        let res: ItemsDTO<MessageDTO> = try await request(
-            "GET", path: "messages", query: ["roomId": roomId, "max": String(max)]
-        )
-        return res.items.map(\.model).sorted { $0.created < $1.created }
+        let data = try await send("GET", path: "messages", query: ["roomId": roomId, "max": String(max)])
+        return try Self.decodeMessages(data).sorted { $0.created < $1.created }
     }
 
     public func sendMessage(roomId: String, text: String, parentId: String?) async throws -> Message {
@@ -77,39 +74,35 @@ public final class WebexAPI: WebexBackend, @unchecked Sendable {
     }
 
     public func deleteMessage(id: String, roomId: String) async throws {
-        let _: EmptyDTO = try await request("DELETE", path: "messages/\(id)")
+        try await send("DELETE", path: "messages/\(id)")
     }
 
     public func listMeetings() async throws -> [Meeting] {
-        let res: ItemsDTO<MeetingDTO> = try await request("GET", path: "meetings", query: ["max": "50"])
-        return res.items.map(\.model).sorted { $0.start < $1.start }
+        let data = try await send("GET", path: "meetings", query: ["max": "50"])
+        return try Self.decodeMeetings(data).sorted { $0.start < $1.start }
     }
 
     public func createMeeting(title: String, start: Date, durationMinutes: Int) async throws -> Meeting {
         let end = start.addingTimeInterval(TimeInterval(durationMinutes * 60))
         let dto: MeetingDTO = try await request("POST", path: "meetings", body: [
             "title": title,
-            "start": WebexDate.format(start),
-            "end": WebexDate.format(end),
+            "start": start.ISO8601Format(),
+            "end": end.ISO8601Format(),
         ])
         return dto.model
     }
 
     public func deleteMeeting(id: String) async throws {
-        let _: EmptyDTO = try await request("DELETE", path: "meetings/\(id)")
+        try await send("DELETE", path: "meetings/\(id)")
     }
 
     public func startCall(space: Space, video: Bool) async throws -> CallSession {
         let meeting = try await createMeeting(title: space.title, start: .now, durationMinutes: 60)
-        return CallSession(
-            title: space.title,
-            spaceId: space.id,
-            meetingId: meeting.id,
-            kind: video ? .video : .audio,
-            webLink: meeting.webLink,
-            participants: [CallParticipant(id: "self", name: "You", isSelf: true, isVideoOn: video)],
-            isVideoOn: video
-        )
+        var call = try await joinMeeting(meeting, video: video)
+        call.title = space.title
+        call.spaceId = space.id
+        call.kind = video ? .video : .audio
+        return call
     }
 
     public func joinMeeting(_ meeting: Meeting, video: Bool) async throws -> CallSession {
@@ -123,8 +116,6 @@ public final class WebexAPI: WebexBackend, @unchecked Sendable {
         )
     }
 
-    public func endCall(_ session: CallSession) async {}
-
     public func events() -> AsyncStream<WebexEvent> {
         let mercury = MercuryClient(token: token, session: session)
         return AsyncStream { continuation in
@@ -136,7 +127,7 @@ public final class WebexAPI: WebexBackend, @unchecked Sendable {
                 } catch {
                     continuation.yield(.disconnected("Mercury unavailable — polling"))
                     while !Task.isCancelled {
-                        try? await Task.sleep(for: .seconds(15))
+                        do { try await Task.sleep(for: .seconds(15)) } catch { break }
                         if let spaces = try? await self.listSpaces() {
                             for space in spaces { continuation.yield(.spaceUpdated(space)) }
                         }
@@ -148,7 +139,7 @@ public final class WebexAPI: WebexBackend, @unchecked Sendable {
         }
     }
 
-    // MARK: - HTTP & Decoding
+    // MARK: - HTTP
 
     public func makeRequest(
         _ method: String,
@@ -178,6 +169,17 @@ public final class WebexAPI: WebexBackend, @unchecked Sendable {
         query: [String: String] = [:],
         body: [String: String]? = nil
     ) async throws -> T {
+        let data = try await send(method, path: path, query: query, body: body)
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    @discardableResult
+    private func send(
+        _ method: String,
+        path: String,
+        query: [String: String] = [:],
+        body: [String: String]? = nil
+    ) async throws -> Data {
         let req = try makeRequest(method, path: path, query: query, body: body)
         let (data, response) = try await session.data(for: req)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -185,11 +187,10 @@ public final class WebexAPI: WebexBackend, @unchecked Sendable {
         guard (200..<300).contains(code) else {
             throw WebexError.httpStatus(code, String(data: data, encoding: .utf8) ?? "")
         }
-        if T.self == EmptyDTO.self, let empty = EmptyDTO() as? T { return empty }
-        return try JSONDecoder().decode(T.self, from: data)
+        return data
     }
 
-    // MARK: - Testable Decoders
+    // MARK: - Decoding
 
     public static func decodePerson(_ data: Data) throws -> Person {
         try JSONDecoder().decode(PersonDTO.self, from: data).model
@@ -210,7 +211,6 @@ public final class WebexAPI: WebexBackend, @unchecked Sendable {
 
 // MARK: - DTOs & ISO-8601
 
-private struct EmptyDTO: Decodable {}
 private struct ItemsDTO<T: Decodable>: Decodable { let items: [T] }
 
 private struct PersonDTO: Decodable {
@@ -227,11 +227,6 @@ private struct PersonDTO: Decodable {
             status: PresenceStatus(rawValue: status ?? "active") ?? .active
         )
     }
-}
-
-private struct TeamDTO: Decodable {
-    let id: String
-    let name: String
 }
 
 private struct RoomDTO: Decodable {
@@ -297,12 +292,7 @@ private struct MeetingDTO: Decodable {
     let state: String?
 
     var model: Meeting {
-        let parsedState: MeetingState = switch state {
-        case "inProgress": .inProgress
-        case "ended": .ended
-        default: .scheduled
-        }
-        return Meeting(
+        Meeting(
             id: id,
             title: title ?? "Webex Meeting",
             start: WebexDate.parse(start) ?? .now,
@@ -311,7 +301,7 @@ private struct MeetingDTO: Decodable {
             webLink: webLink.flatMap(URL.init(string:)),
             sipAddress: sipAddress,
             meetingNumber: meetingNumber,
-            state: parsedState
+            state: state.flatMap(MeetingState.init(rawValue:)) ?? .scheduled
         )
     }
 }
@@ -319,13 +309,7 @@ private struct MeetingDTO: Decodable {
 enum WebexDate {
     static func parse(_ raw: String?) -> Date? {
         guard let raw else { return nil }
-        let withFrac = ISO8601DateFormatter()
-        withFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let d = withFrac.date(from: raw) { return d }
-        return ISO8601DateFormatter().date(from: raw)
-    }
-
-    static func format(_ date: Date) -> String {
-        ISO8601DateFormatter().string(from: date)
+        let style = Date.ISO8601FormatStyle(includingFractionalSeconds: raw.contains("."))
+        return try? style.parse(raw)
     }
 }
