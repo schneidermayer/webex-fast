@@ -117,7 +117,8 @@ struct AttachmentButton: View {
             HStack(spacing: 12) {
                 Image(systemName: "doc.fill").font(.title2).foregroundStyle(.white)
                     .frame(width: 42, height: 44).background(Color.webexBlue)
-                Text(url.isFileURL ? url.lastPathComponent : "Webex file").lineLimit(1)
+                Text(store.mode == .demo ? url.lastPathComponent : "Webex file")
+                    .fontWeight(.medium).lineLimit(1).frame(minWidth: 105, alignment: .leading)
                 Image(systemName: downloading ? "hourglass" : "arrow.down.circle.fill").font(.title2)
             }
             .padding(.trailing, 10)

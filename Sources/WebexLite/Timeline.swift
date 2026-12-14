@@ -104,18 +104,18 @@ struct Timeline: View {
             HStack {
                 let count = thread.replies.count
                 let label = count == 1 ? "1 reply" : "\(count) replies"
+                Button("Reply to thread", systemImage: "arrowshape.turn.up.left") {
+                    collapsed.remove(thread.id)
+                    store.beginEditing(nil)
+                    store.replyingTo = thread.root
+                }
                 Button(hidden ? label : "Collapse", systemImage: hidden ? "chevron.down" : "chevron.up") {
                     collapsed.formSymmetricDifference([thread.id])
                 }
                 .accessibilityLabel(hidden ? label : "Collapse thread")
-                Button("Reply to thread", systemImage: "arrowshape.turn.up.left") {
-                    store.beginEditing(nil)
-                    store.replyingTo = thread.root
-                }
             }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
-            .controlSize(.small)
+            .buttonStyle(PillStyle(bordered: true))
+            .font(.callout)
         }
         .padding(.leading, 46)
         .padding(.bottom, 10)
@@ -130,14 +130,11 @@ private struct MessageRow: View {
 
     private var own: Bool { message.personId == store.me.id }
     private var pinned: Bool { store.pinned.contains(message.id) }
-    private var sender: String {
-        if own { return store.me.displayName }
-        return store.selectedSpace?.members.first { $0.id == message.personId }?.displayName ?? message.personName
-    }
-
     var body: some View {
+        let person = own ? store.me : store.selectedSpace?.members.first { $0.id == message.personId }
+        let sender = person?.displayName ?? message.personName
         HStack(alignment: .top, spacing: 12) {
-            Avatar(name: sender, status: own ? store.me.status : .unknown, size: 31)
+            Avatar(name: sender, status: person?.status ?? .unknown, size: 31, image: person?.avatar)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 7) {
                     Text(own ? "You" : sender).lineLimit(1)

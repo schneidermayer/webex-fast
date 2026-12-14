@@ -279,6 +279,20 @@ struct WebexCoreTests {
     }
 
     @MainActor
+    @Test func demoAttachmentOpensAndSaves() async throws {
+        let store = AppStore()
+        await store.bootstrap(forceDemo: true)
+        let url = try #require(store.currentMessages.flatMap(\.files).first)
+        let download = try #require(await store.download(url))
+        #expect(download.name == "Review agenda.txt")
+        let destination = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: destination) }
+        try await download.save(to: destination)
+        let agenda = try String(contentsOf: destination, encoding: .utf8)
+        #expect(agenda.contains("Design review"))
+    }
+
+    @MainActor
     @Test func navigationAndFiltering() async throws {
         let store = AppStore()
         await store.bootstrap(forceDemo: true)

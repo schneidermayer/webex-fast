@@ -1,6 +1,7 @@
 import Foundation
 
 public actor DemoBackend: WebexBackend {
+    private static let agenda = URL(string: "demo://files/Review%20agenda.txt")!
     private let currentUser: Person
     private let teammates: [Person]
     private var teams: [Team]
@@ -27,42 +28,45 @@ public actor DemoBackend: WebexBackend {
         self.spaces = [
             Space(id: "dm-elena", title: "Elena Novak", kind: .direct, lastActivity: now.addingTimeInterval(-120), unreadCount: 1, members: [hannes, elena]),
             Space(id: "dm-lukas", title: "Lukas Weber", kind: .direct, lastActivity: now.addingTimeInterval(-1800), members: [hannes, lukas]),
-            Space(id: "grp-launch", title: "v1 Launch Crew", kind: .group, lastActivity: now.addingTimeInterval(-420), unreadCount: 2, members: [hannes, elena, lukas, sara]),
-            Space(id: "grp-design", title: "Audio & Video QA", kind: .group, lastActivity: now.addingTimeInterval(-3600), members: [hannes, sara, marco]),
+            Space(id: "grp-launch", title: "Product launch", kind: .group, lastActivity: now.addingTimeInterval(-420), unreadCount: 2, members: [hannes, elena, lukas, sara]),
+            Space(id: "grp-design", title: "Design studio", kind: .group, lastActivity: now.addingTimeInterval(-3600), members: [hannes, sara, marco]),
             Space(id: "ch-general", title: "general", kind: .channel, teamId: engTeam.id, lastActivity: now.addingTimeInterval(-300), members: [hannes, elena, lukas, sara, marco]),
-            Space(id: "ch-perf", title: "performance", kind: .channel, teamId: engTeam.id, lastActivity: now.addingTimeInterval(-900), unreadCount: 1, members: [hannes, elena, lukas]),
+            Space(id: "ch-perf", title: "design-review", kind: .channel, teamId: engTeam.id, lastActivity: now.addingTimeInterval(-900), unreadCount: 1, members: [hannes, elena, lukas]),
             Space(id: "ch-releases", title: "releases", kind: .channel, teamId: prodTeam.id, lastActivity: now.addingTimeInterval(-2400), members: [hannes, sara, marco]),
         ]
 
         func post(
             _ id: String, _ roomId: String, _ author: Person,
-            _ secondsAgo: TimeInterval, _ text: String, parent: String? = nil
+            _ secondsAgo: TimeInterval, _ text: String, parent: String? = nil, files: [URL] = []
         ) -> Message {
             Message(
                 id: id, roomId: roomId, parentId: parent,
                 personId: author.id, personName: author.displayName, personEmail: author.email,
-                text: text, created: now.addingTimeInterval(-secondsAgo)
+                text: text, files: files, created: now.addingTimeInterval(-secondsAgo)
             )
         }
 
         self.messages = Dictionary(grouping: [
-            post("m-e1", "dm-elena", elena, 300, "Is video loopback ready for standup?"),
-            post("m-e2", "dm-elena", hannes, 200, "Yes, WebKit loads when the call starts."),
-            post("m-e3", "dm-elena", elena, 120, "Ping me when you want to test a video call."),
-            post("m-l1", "dm-lukas", lukas, 1800, "SQLite FTS5 search works offline."),
-            post("m-g1", "grp-launch", sara, 600, "Have we tested chats, threads and calls?"),
-            post("m-g2", "grp-launch", lukas, 420, "Yes, all three passed locally."),
-            post("m-d1", "grp-design", marco, 3600, "Use the mini call bar to read chats during a meeting."),
-            post("m-c1", "ch-general", hannes, 300, "Welcome to webex-lite."),
-            post("m-perf-1", "ch-perf", elena, 1200, "Can we measure the idle footprint?"),
-            post("m-perf-2", "ch-perf", lukas, 900, "I’ll run the benchmark.", parent: "m-perf-1"),
-            post("m-r1", "ch-releases", sara, 2400, "The release build is ready to test."),
+            post("m-e1", "dm-elena", elena, 1100, "Can we run through the design review together?"),
+            post("m-e2", "dm-elena", hannes, 960, "Yes, I have 15 minutes after standup."),
+            post("m-e3", "dm-elena", elena, 720, "Here’s the outline. Anything you’d change?", files: [Self.agenda]),
+            post("m-e4", "dm-elena", hannes, 540, "Let’s start with the calendar, then show search.", parent: "m-e3"),
+            post("m-e5", "dm-elena", elena, 480, "Sounds good. I’ll share my screen.", parent: "m-e3"),
+            post("m-e6", "dm-elena", elena, 120, "I also added the [keyboard shortcuts](https://help.webex.com/en-us/article/7wr87q) to the notes."),
+            post("m-l1", "dm-lukas", lukas, 1800, "I’m at the café across the street. Want to join?"),
+            post("m-g1", "grp-launch", sara, 600, "Who’s covering the Q&A at the launch?"),
+            post("m-g2", "grp-launch", lukas, 420, "I can take it. Send me any questions in advance."),
+            post("m-d1", "grp-design", marco, 3600, "The new icons are ready for review."),
+            post("m-c1", "ch-general", hannes, 300, "Standup is starting. See you there!"),
+            post("m-perf-1", "ch-perf", elena, 1200, "Can we show the mobile layout too?"),
+            post("m-perf-2", "ch-perf", lukas, 900, "I’ll bring the phone.", parent: "m-perf-1"),
+            post("m-r1", "ch-releases", sara, 2400, "The release notes are ready to review."),
         ], by: \.roomId)
 
         self.meetings = [
             Meeting(
                 id: "mtg-standup",
-                title: "Daily Engineering Standup",
+                title: "Daily standup",
                 start: now.addingTimeInterval(-300),
                 end: now.addingTimeInterval(1500),
                 hostName: elena.displayName,
@@ -73,7 +77,7 @@ public actor DemoBackend: WebexBackend {
             ),
             Meeting(
                 id: "mtg-arch",
-                title: "WebRTC & Footprint Review",
+                title: "Design review",
                 start: now.addingTimeInterval(3600),
                 end: now.addingTimeInterval(7200),
                 hostName: hannes.displayName,
@@ -83,7 +87,7 @@ public actor DemoBackend: WebexBackend {
             ),
             Meeting(
                 id: "mtg-demo",
-                title: "Friday Demo & Ship",
+                title: "Launch rehearsal",
                 start: now.addingTimeInterval(86400),
                 end: now.addingTimeInterval(90000),
                 hostName: sara.displayName,
@@ -169,6 +173,15 @@ public actor DemoBackend: WebexBackend {
     }
 
     public func download(_ url: URL) throws -> Download {
+        if url == Self.agenda {
+            let text = """
+                Design review
+                • Walk through the calendar and search on desktop and mobile
+                • Collect feedback on the icons
+                • Agree on next steps
+                """
+            return Download(name: url.lastPathComponent, data: Data(text.utf8))
+        }
         guard url.isFileURL else { throw WebexError.invalidInput("This file is unavailable.") }
         return try Download(name: url.lastPathComponent, data: Data(contentsOf: url, options: .mappedIfSafe))
     }
@@ -259,7 +272,7 @@ public actor DemoBackend: WebexBackend {
             personId: sender.id,
             personName: sender.displayName,
             personEmail: sender.email,
-            text: text ?? "I pushed the latest benchmark numbers."
+            text: text ?? "I’ve updated the invitation. Does that time work for you?"
         )
         append(msg)
         eventsChannel.continuation.yield(.messageReceived(msg))

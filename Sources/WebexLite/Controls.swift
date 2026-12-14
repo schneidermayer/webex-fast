@@ -106,14 +106,16 @@ struct IconButton: View {
 
 struct PillStyle: ButtonStyle {
     var selected = false
+    var bordered = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .fontWeight(selected ? .semibold : .medium)
-            .foregroundStyle(selected ? .primary : .secondary)
+            .foregroundStyle(selected || bordered ? .primary : .secondary)
             .padding(.horizontal, 10)
             .frame(height: 26)
             .background(Color.primary.opacity(selected || configuration.isPressed ? 0.16 : 0), in: Capsule())
+            .overlay { if bordered { Capsule().stroke(.primary.opacity(0.35)) } }
             .contentShape(Capsule())
     }
 }
