@@ -550,6 +550,24 @@ struct WebexCoreTests {
     }
 
     @MainActor
+    @Test func quoteKeepsTheDraftAndDoesNotRepeatMentions() async throws {
+        let store = AppStore()
+        await store.bootstrap(forceDemo: true)
+        var source = try #require(store.currentMessages.first)
+        source.text = "<@personId:person|Sara> asked\n<@all> ready?"
+        store.updateDraft("Ready", for: source.roomId)
+        store.quotedMessage = source
+        store.quotedMessage = nil
+        #expect(store.drafts[source.roomId] == "Ready")
+        store.quotedMessage = source
+        await store.submitComposer()
+        let sent = try #require(store.currentMessages.last)
+        #expect(sent.text == "> **\(source.personName)**\n> @Sara asked\n> @all ready?\n\nReady")
+        #expect(sent.parentId == nil)
+        #expect(store.quotedMessage == nil)
+    }
+
+    @MainActor
     @Test func threadDraftSurvivesNavigationEditingAndReopening() async throws {
         let cache = try CacheStore()
         let store = AppStore(cache: cache)

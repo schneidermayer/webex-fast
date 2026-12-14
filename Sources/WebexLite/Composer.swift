@@ -35,6 +35,22 @@ struct Composer: View {
                 .foregroundStyle(.secondary)
                 .padding(.leading, 7)
             }
+            if !editing, let quote = store.quotedMessage {
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack {
+                            Text(quote.personName).fontWeight(.medium)
+                            Button("Go to message") { Task { await store.reveal(quote) } }.buttonStyle(.borderless)
+                        }
+                        Text(quote.quoteText).lineLimit(2)
+                    }
+                    .padding(.leading, 10)
+                    .overlay(alignment: .leading) { Capsule().fill(.secondary).frame(width: 2) }
+                    Spacer()
+                    IconButton("Remove quote", "xmark", size: 21) { store.quotedMessage = nil }
+                }
+                .font(.callout)
+            }
             if let file {
                 HStack {
                     Image(systemName: "doc.fill")
@@ -91,6 +107,7 @@ struct Composer: View {
             focused = true
         }
         .onChange(of: store.editingMessage ?? store.replyingTo) { _, _ in focused = true }
+        .onChange(of: store.quotedMessage) { focused = true }
     }
 
     private var toolbar: some View {
@@ -147,6 +164,8 @@ struct Composer: View {
     }
 
     private func cancel() {
-        if editing { store.beginEditing(nil) } else { store.replyingTo = nil }
+        if editing { store.beginEditing(nil) }
+        else if store.quotedMessage != nil { store.quotedMessage = nil }
+        else { store.replyingTo = nil }
     }
 }

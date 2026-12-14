@@ -152,7 +152,7 @@ private struct MessageRow: View {
                 }
                 .foregroundStyle(.secondary)
                 if !message.text.isEmpty {
-                    Text(formatted)
+                    MessageText(text: message.displayText)
                         .font(.system(size: 14))
                         .lineSpacing(3)
                         .textSelection(.enabled)
@@ -173,7 +173,10 @@ private struct MessageRow: View {
         .overlay(alignment: .topTrailing) {
             if hovered {
                 HStack(spacing: 0) {
-                    if writable { IconButton("Reply in thread", "arrowshape.turn.up.left", size: 26, action: reply) }
+                    if writable {
+                        IconButton("Reply in thread", "arrowshape.turn.up.left", size: 26, action: reply)
+                        IconButton("Quote", "quote.opening", size: 26, action: quote)
+                    }
                     IconButton(pinned ? "Unpin" : "Pin", pinned ? "pin.slash" : "pin", size: 26) { store.pin(message) }
                     Menu { actions } label: { Image(systemName: "ellipsis").frame(width: 26, height: 26) }
                         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
@@ -188,14 +191,11 @@ private struct MessageRow: View {
         .contextMenu { actions }
     }
 
-    private var formatted: AttributedString {
-        let text = message.text.replacing(/<@personId:[^|>]+\|([^>]+)>/) { "@\($0.1)" }
-        return (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(text)
-    }
-
     @ViewBuilder private var actions: some View {
-        if writable { Button("Reply in thread", systemImage: "arrowshape.turn.up.left", action: reply) }
+        if writable {
+            Button("Reply in thread", systemImage: "arrowshape.turn.up.left", action: reply)
+            Button("Quote", systemImage: "quote.opening", action: quote)
+        }
         Button("Copy", systemImage: "doc.on.doc") { copyToClipboard(message.text) }
         Button(pinned ? "Unpin for me" : "Pin for me", systemImage: "pin") { store.pin(message) }
         if own && writable {
@@ -207,5 +207,36 @@ private struct MessageRow: View {
 
     private func reply() {
         store.replyingTo = message
+    }
+
+    private func quote() {
+        store.beginEditing(nil)
+        store.quotedMessage = message
+    }
+}
+
+private struct MessageText: View {
+    let text: String
+
+    var body: some View {
+        if text.hasPrefix("> ") {
+            let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+            let quote = lines.prefix { $0.hasPrefix("> ") }
+            let reply = lines.dropFirst(quote.count).joined(separator: "\n").trimmed
+            VStack(alignment: .leading, spacing: 10) {
+                formatted(quote.map { $0.dropFirst(2) }.joined(separator: "\n"))
+                    .font(.callout).foregroundStyle(.secondary)
+                    .padding(.leading, 10)
+                    .overlay(alignment: .leading) { Capsule().fill(.secondary).frame(width: 2) }
+                if !reply.isEmpty { formatted(reply) }
+            }
+        } else {
+            formatted(text)
+        }
+    }
+
+    private func formatted(_ value: String) -> Text {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        return Text((try? AttributedString(markdown: value, options: options)) ?? AttributedString(value))
     }
 }

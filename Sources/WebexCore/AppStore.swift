@@ -27,6 +27,7 @@ public final class AppStore {
     public internal(set) var currentMessages: [Message] = []
     public internal(set) var drafts: [String: String] = [:]
     var replies: [String: Message] = [:]
+    public var quotedMessage: Message?
     public internal(set) var editingMessage: Message?
     public var editText = ""
     public var attachments: [String: URL] = [:]

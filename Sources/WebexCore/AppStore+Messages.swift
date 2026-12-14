@@ -127,8 +127,14 @@ extension AppStore {
 
         let reply = replyingTo
         let parent = reply?.parentId ?? reply?.id
+        let quote = quotedMessage
+        var body = text.trimmed
+        if let quote, quote.roomId == roomId {
+            let person = quote.personId == me.id ? me : selectedSpace?.members.first { $0.id == quote.personId }
+            body = quote.quoting(as: person?.displayName ?? quote.personName) + "\n\n" + body
+        }
         guard let sent = await perform({
-            try await $0.sendMessage(to: .space(roomId), text: text.trimmed, parentId: parent, file: file)
+            try await $0.sendMessage(to: .space(roomId), text: body, parentId: parent, file: file)
         }) else { return }
         if selectedSpaceId == roomId { history = nil }
         appendMessage(sent)
@@ -137,6 +143,7 @@ extension AppStore {
             updateDraft("", for: roomId)
         }
         if file != nil && attachments[roomId] == file { attachments[roomId] = nil }
+        if let quote, quotedMessage == quote { quotedMessage = nil }
     }
 
     @discardableResult
@@ -150,6 +157,7 @@ extension AppStore {
         if let index = history?.messages.firstIndex(where: { $0.id == message.id }) { history?.messages[index] = updated }
         if let index = searchResults.firstIndex(where: { $0.id == message.id }) { searchResults[index] = updated }
         if replies[message.roomId]?.id == message.id { replies[message.roomId] = updated }
+        if quotedMessage?.id == message.id { quotedMessage = updated }
         cache.saveMessages([updated])
         return true
     }
@@ -170,6 +178,7 @@ extension AppStore {
             if let text = drafts[roomId] { cache.saveDraft(roomId: roomId, text: text) }
         }
         if editingMessage?.id == id { beginEditing(nil) }
+        if quotedMessage?.id == id { quotedMessage = nil }
         if roomId == selectedSpaceId { currentMessages.removeAll { $0.id == id } }
         if pinned.remove(id) != nil { cache.mark("pin", id: id, enabled: false) }
         cache.deleteMessage(id: id)

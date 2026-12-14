@@ -103,6 +103,21 @@ public struct Message: Identifiable, Hashable, Sendable, Codable {
     public let created: Date
     public var updated: Date?
 
+    public var displayText: String {
+        guard text.contains("<@") else { return text }
+        return text.replacing(/<@(?:personId|personEmail):[^|>]+(?:\|([^>]+))?>/) { "@\($0.1 ?? "person")" }
+            .replacingOccurrences(of: "<@all>", with: "@all")
+    }
+
+    public var quoteText: String {
+        if !text.isEmpty { return displayText }
+        return files.count > 1 ? "\(files.count) files" : "File"
+    }
+
+    func quoting(as name: String) -> String {
+        "> **\(name)**\n> " + quoteText.replacingOccurrences(of: "\n", with: "\n> ")
+    }
+
     public init(
         id: String,
         roomId: String,

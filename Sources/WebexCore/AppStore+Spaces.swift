@@ -170,6 +170,7 @@ extension AppStore {
     func openRoom(_ id: String?) {
         selectedSpaceId = id
         beginEditing(nil)
+        quotedMessage = nil
         revealMessageId = nil
         history = nil
         currentMessages = id.map { cache.loadMessages(roomId: $0, limit: Self.pageSize) } ?? []
