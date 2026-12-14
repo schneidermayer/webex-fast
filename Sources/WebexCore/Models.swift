@@ -62,6 +62,7 @@ public struct Space: Identifiable, Hashable, Sendable, Codable {
     public var unreadCount: Int
     public var isLocked: Bool
     public var isReadOnly: Bool
+    public var isAnnouncementOnly: Bool
     public var publicDescription: String?
     public var isPublic: Bool { publicDescription != nil }
     public var members: [Person]
@@ -75,6 +76,7 @@ public struct Space: Identifiable, Hashable, Sendable, Codable {
         unreadCount: Int = 0,
         isLocked: Bool = false,
         isReadOnly: Bool = false,
+        isAnnouncementOnly: Bool = false,
         publicDescription: String? = nil,
         members: [Person] = []
     ) {
@@ -86,8 +88,17 @@ public struct Space: Identifiable, Hashable, Sendable, Codable {
         self.unreadCount = unreadCount
         self.isLocked = isLocked
         self.isReadOnly = isReadOnly
+        self.isAnnouncementOnly = isAnnouncementOnly
         self.publicDescription = publicDescription
         self.members = members
+    }
+
+    public func isModerator(_ person: Person) -> Bool {
+        members.contains { $0.id == person.id && $0.isModerator == true }
+    }
+
+    public func canPost(as person: Person) -> Bool {
+        !isReadOnly && (!isAnnouncementOnly || isModerator(person))
     }
 }
 

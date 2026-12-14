@@ -10,7 +10,7 @@ struct PeopleView: View {
     @State private var removing: Person?
 
     var body: some View {
-        let canManage = !space.isLocked || space.members.contains { $0.id == store.me.id && $0.isModerator == true }
+        let canManage = !space.isLocked || space.isModerator(store.me)
         let people = space.members.filter { space.kind != .direct || $0.id != store.me.id }
         VStack(spacing: 14) {
             if space.kind != .direct && canManage {

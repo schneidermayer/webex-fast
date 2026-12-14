@@ -39,10 +39,12 @@ struct ChatView: View {
             case .messages:
                 Timeline(store: store, space: space)
                 Divider()
-                if space.isReadOnly {
-                    Label("This space is read-only", systemImage: "lock").foregroundStyle(.secondary).padding()
-                } else {
+                if space.canPost(as: store.me) {
                     Composer(store: store, space: space)
+                } else {
+                    Label(space.isReadOnly ? "This space is read-only" : "Only moderators can post announcements",
+                          systemImage: space.isReadOnly ? "lock" : "megaphone")
+                        .foregroundStyle(.secondary).padding()
                 }
             case .people:
                 PeopleView(store: store, space: space)
@@ -53,6 +55,9 @@ struct ChatView: View {
             }
         }
         .onChange(of: store.revealMessageId) { _, id in if id != nil { activity = .messages } }
+        .task(id: space.isAnnouncementOnly) {
+            if space.isAnnouncementOnly { await store.loadMembers(of: space.id) }
+        }
         .alert("Rename space", isPresented: $renaming) {
             TextField("Space name", text: $name)
             Button("Rename") { Task { await store.updateSpace(space, title: name) } }
@@ -104,7 +109,7 @@ struct ChatView: View {
             Menu {
                 Button(muted ? "Unmute" : "Mute", systemImage: muted ? "bell" : "bell.slash") { store.mute(space.id) }
                 Button("Mark as Unread") { store.markRead(space.id, unread: true) }
-                if space.kind != .direct {
+                if space.kind != .direct && (!space.isLocked || space.isModerator(store.me)) {
                     Button("Rename space…") { name = space.title; renaming = true }
                     if space.isPublic {
                         Button("Make private…") { makingPrivate = true }

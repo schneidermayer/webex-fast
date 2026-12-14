@@ -110,7 +110,7 @@ extension AppStore {
     }
 
     public func submitComposer() async {
-        guard let roomId = selectedSpaceId, selectedSpace?.isReadOnly != true, !sending.contains(roomId) else { return }
+        guard let roomId = selectedSpaceId, selectedSpace?.canPost(as: me) == true, !sending.contains(roomId) else { return }
         let text = editingMessage == nil ? drafts[roomId] ?? "" : editText
         let file = editingMessage == nil ? attachments[roomId] : nil
         guard !text.trimmed.isEmpty || file != nil else { return }

@@ -359,6 +359,7 @@ private struct RoomDTO: Decodable {
     let isLocked: Bool?
     let isPublic: Bool?
     let isReadOnly: Bool?
+    let isAnnouncementOnly: Bool?
     let description: String?
 
     var model: Space {
@@ -373,6 +374,7 @@ private struct RoomDTO: Decodable {
             lastActivity: WebexDate.parse(lastActivity ?? created) ?? .distantPast,
             isLocked: isLocked ?? false,
             isReadOnly: isReadOnly ?? false,
+            isAnnouncementOnly: isAnnouncementOnly ?? false,
             publicDescription: isPublic == true ? description ?? "" : nil
         )
     }

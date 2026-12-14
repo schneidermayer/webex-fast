@@ -58,7 +58,7 @@ private final class Fixture: URLProtocol {
             json = ""
         case ("GET", "/v1/rooms") where url.query == "page=2":
             headers["Link"] = #"<https://other.example/v1/rooms>; rel="next""#
-            json = #"{"items":[{"id":"r3","title":"eng","type":"group","teamId":"t1"}]}"#
+            json = #"{"items":[{"id":"r3","title":"eng","type":"group","teamId":"t1","isLocked":true,"isAnnouncementOnly":true}]}"#
         case ("GET", "/v1/rooms"):
             headers["Link"] = #"<https://webexapis.com/v1/rooms?page=2>; rel="next""#
             json = #"{"items":[{"id":"r1","type":"direct"},{"id":"r2","type":"group"}]}"#
@@ -175,6 +175,26 @@ struct WebexAPITests {
     @Test func emailAliasesKeepTheirPlusSign() throws {
         let request = try api.makeRequest("GET", path: "people", query: ["email": "sara+dev@example.org"])
         #expect(request.url?.query == "email=sara%2Bdev@example.org")
+    }
+
+    @MainActor
+    @Test func announcementsRequireAModeratorEvenAfterReopening() async throws {
+        let store = try AppStore(backend: api)
+        await store.syncAll()
+        var space = try #require(store.cache.loadSpaces().first { $0.id == "r3" })
+        #expect(space.isAnnouncementOnly)
+        await store.selectSpace(space)
+        store.updateDraft("News", for: space.id)
+        await store.submitComposer()
+        #expect(store.errorBanner == nil)
+        #expect(store.drafts[space.id] == "News")
+        #expect(!space.canPost(as: store.me))
+        var moderator = store.me
+        moderator.isModerator = true
+        space.members = [moderator]
+        #expect(space.canPost(as: store.me))
+        space.isReadOnly = true
+        #expect(!space.canPost(as: store.me))
     }
 
     @MainActor

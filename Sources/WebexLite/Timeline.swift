@@ -110,7 +110,7 @@ struct Timeline: View {
             HStack {
                 let count = thread.replies.count
                 let label = count == 1 ? "1 reply" : "\(count) replies"
-                if !space.isReadOnly {
+                if space.canPost(as: store.me) {
                     Button("Reply to thread", systemImage: "arrowshape.turn.up.left") {
                         collapsed.remove(thread.id)
                         store.replyingTo = thread.root
@@ -137,7 +137,7 @@ private struct MessageRow: View {
 
     private var own: Bool { message.personId == store.me.id }
     private var pinned: Bool { store.pinned.contains(message.id) }
-    private var writable: Bool { store.selectedSpace?.isReadOnly == false }
+    private var writable: Bool { store.selectedSpace?.canPost(as: store.me) == true }
     var body: some View {
         let person = own ? store.me : store.selectedSpace?.members.first { $0.id == message.personId }
         let sender = person?.displayName ?? message.personName
