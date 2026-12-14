@@ -123,7 +123,7 @@ struct Composer: View {
                         if space.members.count < 2 { Text("No other members").foregroundStyle(.secondary) }
                     }
                     .padding()
-                    .task { if space.members.isEmpty { await store.loadMembers(of: space.id) } }
+                    .task { if store.mode == .live { await store.loadMembers(of: space.id) } }
                 }
             Spacer()
             Text(offline ? "Reconnect to send" : "Shift + Enter for a new line")

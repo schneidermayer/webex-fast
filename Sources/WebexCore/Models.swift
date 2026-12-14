@@ -13,8 +13,8 @@ public extension String {
     }
 }
 
-public enum PresenceStatus: String, Sendable, Codable, CaseIterable {
-    case active, busy, away, offline, unknown
+public enum PresenceStatus: String, Sendable, Codable {
+    case active, busy, away, offline, doNotDisturb, call, meeting, presenting, outOfOffice, unknown
 }
 
 public struct Person: Identifiable, Hashable, Sendable, Codable {
@@ -22,12 +22,14 @@ public struct Person: Identifiable, Hashable, Sendable, Codable {
     public var displayName: String
     public var email: String
     public var status: PresenceStatus
+    public var avatar: URL?
 
-    public init(id: String, displayName: String, email: String, status: PresenceStatus = .active) {
+    public init(id: String, displayName: String, email: String, status: PresenceStatus = .unknown, avatar: URL? = nil) {
         self.id = id
         self.displayName = displayName
         self.email = email
         self.status = status
+        self.avatar = avatar?.scheme == "https" ? avatar : nil
     }
 
     public var initials: String {

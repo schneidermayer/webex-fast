@@ -6,8 +6,11 @@ struct DirectoryView: View {
     @Environment(Panels.self) private var panels
     @State private var query = ""
     @State private var confirmingClear = false
+    @State private var lookingUp = false
+    @State private var results: [Person]?
 
     private var calling: Bool { store.section == .calling }
+    private var canLookUp: Bool { !calling && store.mode == .live && store.connectionStatus != .offline }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -16,11 +19,20 @@ struct DirectoryView: View {
                 Spacer()
                 Button("New message", systemImage: "square.and.pencil") { panels.sheet = .space(.direct) }
             }
-            TextField("Search by name or email", text: $query).textFieldStyle(.roundedBorder)
+            HStack {
+                TextField("Search by name or email", text: $query)
+                    .textFieldStyle(.roundedBorder)
+                    .onChange(of: query) { results = nil }
+                    .onSubmit(lookUp)
+                if canLookUp {
+                    if lookingUp { ProgressView().controlSize(.small) }
+                    Button("Search Webex", action: lookUp).disabled(lookingUp || query.trimmed.isEmpty)
+                }
+            }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     let rooms = store.spaces.filter { $0.kind == .direct }
-                    let people = contacts(excluding: rooms)
+                    let people = calling ? [] : contacts(excluding: rooms)
                     if calling && !store.recentCalls.isEmpty {
                         HStack {
                             Text("Recents").font(.headline)
@@ -32,30 +44,37 @@ struct DirectoryView: View {
                         }
                         Divider()
                     }
-                    Text(calling ? "Call a space" : "Direct messages").font(.headline)
-                    ForEach((calling ? store.spaces : rooms).filter { room in
+                    let matchingRooms = (calling ? store.spaces : rooms).filter { room in
                         matches(room.title) || room.members.contains { $0.id != store.me.id && matches($0.email) }
-                    }) { room in
+                    }
+                    if !matchingRooms.isEmpty { Text(calling ? "Call a space" : "Direct messages").font(.headline) }
+                    ForEach(matchingRooms) { room in
                         HStack(spacing: 12) {
-                            Avatar(name: room.title)
+                            let peer = room.kind == .direct ? room.members.first { $0.id != store.me.id } : nil
+                            Avatar(name: room.title, status: peer?.status ?? .unknown, image: peer?.avatar)
                             Button(room.title) { Task { await store.selectSpace(room) } }.buttonStyle(.plain)
                             Spacer()
                             IconButton("Message", "bubble.left") { Task { await store.selectSpace(room) } }
                             CallButtons(store: store, space: room)
                         }
                     }
-                    if !calling && !people.isEmpty {
-                        Divider()
-                        Text("People in your spaces").font(.headline)
+                    if !people.isEmpty {
+                        if !matchingRooms.isEmpty { Divider() }
+                        Text(results == nil ? "People in your spaces" : "People").font(.headline)
                         ForEach(people) { person in
                             HStack(spacing: 12) {
-                                Avatar(name: person.displayName, status: person.status)
+                                Avatar(name: person.displayName, status: person.status, image: person.avatar)
                                 Text(person.displayName)
-                                Text(person.email).foregroundStyle(.secondary)
+                                Text(person.email).foregroundStyle(.secondary).textSelection(.enabled)
                                 Spacer()
                                 IconButton("Message", "bubble.left") { panels.sheet = .space(.direct, email: person.email) }
                             }
                         }
+                    } else if matchingRooms.isEmpty && !calling {
+                        ContentUnavailableView(
+                            "No matching contacts", systemImage: "person.crop.circle.badge.questionmark",
+                            description: canLookUp && results == nil ? Text("Press Return to search Webex.") : nil
+                        )
                     }
                 }
             }
@@ -64,6 +83,17 @@ struct DirectoryView: View {
         .alert("Clear call history on this Mac?", isPresented: $confirmingClear) {
             Button("Clear", role: .destructive) { store.clearCallHistory() }
             Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    private func lookUp() {
+        guard canLookUp, !lookingUp, !query.trimmed.isEmpty else { return }
+        let term = query
+        lookingUp = true
+        Task {
+            let people = await store.people(matching: term)
+            if term == query { results = people }
+            lookingUp = false
         }
     }
 
@@ -98,9 +128,10 @@ struct DirectoryView: View {
 
     private func contacts(excluding rooms: [Space]) -> [Person] {
         var seen = Set(rooms.flatMap(\.members).map(\.id) + [store.me.id])
-        return store.spaces.flatMap(\.members).filter {
-            !$0.email.isEmpty && seen.insert($0.id).inserted && (matches($0.displayName) || matches($0.email))
-        }.sorted { $0.displayName < $1.displayName }
+        let local = store.spaces.flatMap(\.members).filter { matches($0.displayName) || matches($0.email) }
+        return ((results ?? []) + local)
+            .filter { !$0.email.isEmpty && seen.insert($0.id).inserted }
+            .sorted { $0.displayName < $1.displayName }
     }
 }
 

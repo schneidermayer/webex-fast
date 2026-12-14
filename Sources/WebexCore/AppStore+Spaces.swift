@@ -167,10 +167,26 @@ extension AppStore {
         return true
     }
 
+    public func people(matching query: String) async -> [Person] {
+        guard !query.trimmed.isEmpty, connectionStatus != .offline else { return [] }
+        let people = await perform { try await $0.people(matching: query.trimmed) } ?? []
+        return people.filter { $0.id != me.id }
+    }
+
     public func loadMembers(of roomId: String) async {
-        guard let people = await perform({ try await $0.members(roomId: roomId) }),
-              var room = spaces.first(where: { $0.id == roomId }) else { return }
-        room.members = people
+        guard connectionStatus != .offline, loadedMembers.insert(roomId).inserted else { return }
+        guard var members = await perform({ try await $0.members(roomId: roomId) }) else {
+            loadedMembers.remove(roomId)
+            return
+        }
+        let session = cache
+        if mode == .live, spaces.first(where: { $0.id == roomId })?.kind == .direct,
+           let peer = members.firstIndex(where: { $0.id != me.id }), !members[peer].email.isEmpty,
+           let profile = await people(matching: members[peer].email).first(where: { $0.id == members[peer].id }) {
+            members[peer] = profile
+        }
+        guard session === cache, var room = spaces.first(where: { $0.id == roomId }) else { return }
+        room.members = members
         upsertSpace(room)
     }
 

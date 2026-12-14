@@ -10,10 +10,10 @@ public actor DemoBackend: WebexBackend {
     private let eventsChannel = AsyncStream<WebexEvent>.makeStream()
 
     public init() {
-        let hannes = Person(id: "u-hannes", displayName: "Hannes Schneidermayer", email: "hannes@inndevs.com")
-        let elena = Person(id: "u-elena", displayName: "Elena Novak", email: "elena@inndevs.com")
-        let lukas = Person(id: "u-lukas", displayName: "Lukas Weber", email: "lukas@inndevs.com", status: .busy)
-        let sara = Person(id: "u-sara", displayName: "Sara Lindqvist", email: "sara@inndevs.com")
+        let hannes = Person(id: "u-hannes", displayName: "Hannes Schneidermayer", email: "hannes@inndevs.com", status: .active)
+        let elena = Person(id: "u-elena", displayName: "Elena Novak", email: "elena@inndevs.com", status: .active)
+        let lukas = Person(id: "u-lukas", displayName: "Lukas Weber", email: "lukas@inndevs.com", status: .doNotDisturb)
+        let sara = Person(id: "u-sara", displayName: "Sara Lindqvist", email: "sara@inndevs.com", status: .meeting)
         let marco = Person(id: "u-marco", displayName: "Marco Keller", email: "marco@inndevs.com", status: .away)
 
         self.currentUser = hannes
@@ -97,6 +97,10 @@ public actor DemoBackend: WebexBackend {
     var allMessages: [Message] { messages.values.flatMap { $0 } }
 
     public func me() async throws -> Person { currentUser }
+    public func people(matching query: String) -> [Person] {
+        teammates.filter { $0.displayName.localizedStandardContains(query) || $0.email.localizedStandardContains(query) }
+    }
+
     public func listTeams() async throws -> [Team] { teams }
     public func listSpaces() async throws -> [Space] { spaces.sorted { $0.lastActivity > $1.lastActivity } }
     public func listMeetings() async throws -> [Meeting] { meetings.sorted { $0.start < $1.start } }

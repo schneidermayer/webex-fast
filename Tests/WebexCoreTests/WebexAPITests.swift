@@ -24,6 +24,11 @@ private final class Fixture: URLProtocol {
         var status = 200
         let json: String
         switch (request.httpMethod, url.path) {
+        case ("GET", "/v1/people") where ["displayName=Elena&max=20", "email=elena@example.org&max=20"].contains(url.query):
+            json = """
+                {"items":[{"id":"p2","displayName":"Elena","emails":["elena@example.org"],
+                "status":"doNotDisturb","avatar":"https://avatar.example.org/elena.png"}]}
+                """
         case ("GET", "/v1/people/me") where scope == "rejected":
             status = 401
             json = "{}"
@@ -188,6 +193,18 @@ struct WebexAPITests {
         #expect(store.searchResults.isEmpty)
         store.search("Incoming")
         #expect(store.searchResults.isEmpty)
+    }
+
+    @MainActor
+    @Test func lookupAndDirectProfile() async throws {
+        let store = AppStore(backend: api)
+        await store.syncAll()
+        let people = await store.people(matching: " Elena ")
+        let person = try #require(people.first)
+        #expect(person.status == .doNotDisturb)
+        #expect(person.avatar?.host == "avatar.example.org")
+        await store.loadMembers(of: "r1")
+        #expect(store.selectedSpace?.members == [person])
     }
 
     @Test func authenticatedRequestsAndPagination() async throws {

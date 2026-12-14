@@ -139,7 +139,7 @@ struct SpacesView: View {
             Task { await store.selectSpace(space, inTeams: teams) }
         } label: {
             HStack(spacing: 10) {
-                Avatar(name: space.title, status: status)
+                Avatar(name: space.title, status: status, image: peer?.avatar)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(space.title).lineLimit(1).font(.system(size: 14, weight: unread ? .bold : .regular))
                     if let draft = store.drafts[space.id], !draft.trimmed.isEmpty {

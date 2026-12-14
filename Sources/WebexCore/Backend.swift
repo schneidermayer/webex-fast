@@ -9,6 +9,7 @@ public enum Recipient: Sendable {
 
 public protocol WebexBackend: Sendable {
     func me() async throws -> Person
+    func people(matching query: String) async throws -> [Person]
     func listTeams() async throws -> [Team]
     func listSpaces() async throws -> [Space]
     func space(id: String) async throws -> Space

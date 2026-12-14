@@ -59,7 +59,7 @@ struct MainView: View {
         HStack(spacing: 8) {
             Button { panels.sheet = .account } label: {
                 HStack(spacing: 9) {
-                    Avatar(name: store.me.displayName, status: store.me.status)
+                    Avatar(name: store.me.displayName, status: store.me.status, image: store.me.avatar)
                     Text(store.me.displayName).fontWeight(.medium).lineLimit(1)
                 }
             }

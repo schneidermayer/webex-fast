@@ -18,6 +18,12 @@ public final class WebexAPI: WebexBackend {
         return user.model
     }
 
+    public func people(matching query: String) async throws -> [Person] {
+        let field = query.isEmail ? "email" : "displayName"
+        let page: ItemsDTO<PersonDTO> = try await request("GET", path: "people", query: [field: query, "max": "20"])
+        return page.items.map(\.model)
+    }
+
     public func listTeams() async throws -> [Team] {
         try await list(Team.self, path: "teams")
     }
@@ -258,13 +264,15 @@ private struct PersonDTO: Decodable {
     let displayName: String?
     let emails: [String]?
     let status: String?
+    let avatar: String?
 
     var model: Person {
         Person(
             id: id,
             displayName: displayName ?? emails?.first ?? "Unknown",
             email: emails?.first ?? "",
-            status: status.flatMap(PresenceStatus.init(rawValue:)) ?? .unknown
+            status: status.flatMap(PresenceStatus.init(rawValue:)) ?? .unknown,
+            avatar: avatar.flatMap(URL.init(string:))
         )
     }
 }

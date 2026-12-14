@@ -28,7 +28,7 @@ struct PeopleView: View {
                 LazyVStack(spacing: 13) {
                     ForEach(people) { person in
                         HStack(spacing: 12) {
-                            Avatar(name: person.displayName, status: person.status, size: 38)
+                            Avatar(name: person.displayName, status: person.status, size: 38, image: person.avatar)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(person.displayName).fontWeight(.medium)
                                 Text(person.email).textSelection(.enabled).foregroundStyle(.secondary)

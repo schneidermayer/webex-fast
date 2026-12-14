@@ -7,7 +7,12 @@ extension PresenceStatus {
         switch self {
         case .active: "Active"
         case .away: "Away"
-        case .busy: "Do not disturb"
+        case .busy: "Busy"
+        case .doNotDisturb: "Do not disturb"
+        case .call: "On a call"
+        case .meeting: "In a meeting"
+        case .presenting: "Presenting"
+        case .outOfOffice: "Out of office"
         case .offline: "Offline"
         case .unknown: ""
         }
@@ -16,8 +21,8 @@ extension PresenceStatus {
     var color: Color {
         switch self {
         case .active: .webexGreen
-        case .busy: .red
-        case .away: .orange
+        case .busy, .doNotDisturb, .call, .meeting, .presenting: .red
+        case .away, .outOfOffice: .orange
         case .offline, .unknown: .gray
         }
     }
@@ -32,6 +37,7 @@ struct Avatar: View {
     let name: String
     var status: PresenceStatus = .unknown
     var size: CGFloat = 30
+    var image: URL?
 
     private static let palette: [Color] = [
         .webexBlue, .indigo, .purple, .webexGreen, Color(red: 0.69, green: 0.2, blue: 0.43),
@@ -45,11 +51,16 @@ struct Avatar: View {
             .foregroundStyle(.white)
             .frame(width: size, height: size)
             .background(color, in: Circle())
+            .overlay {
+                if let image, image.scheme == "https" {
+                    AsyncImage(url: image) { $0.image?.resizable().scaledToFill() }.clipShape(Circle())
+                }
+            }
             .overlay(alignment: .bottomTrailing) {
                 if status != .unknown {
                     Circle().fill(status.color)
                         .overlay {
-                            if status == .busy { Capsule().fill(.white).frame(width: size / 5, height: 2) }
+                            if status == .doNotDisturb { Capsule().fill(.white).frame(width: size / 5, height: 2) }
                         }
                         .frame(width: size / 3, height: size / 3)
                         .overlay(Circle().stroke(.background, lineWidth: 1.5))

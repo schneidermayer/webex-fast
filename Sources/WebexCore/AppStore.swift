@@ -34,6 +34,7 @@ public final class AppStore {
     public internal(set) var loading = Set<String>()
     public internal(set) var canLoadEarlier = false
     var loaded = Set<String>()
+    var loadedMembers = Set<String>()
     static let pageSize = 100
     public internal(set) var pinned = Set<String>()
 
@@ -165,6 +166,7 @@ public final class AppStore {
         loading = []
         sending = []
         loaded = []
+        loadedMembers = []
         searchResults = []
         teams = cache.loadTeams()
         spaces = cache.loadSpaces()
@@ -199,6 +201,7 @@ public final class AppStore {
 
     public func syncAll(user: Person? = nil) async {
         errorBanner = nil
+        loadedMembers.removeAll()
         let session = cache
         async let groups = perform { try await $0.listTeams() }
         async let schedule = perform { try await $0.listMeetings() }
@@ -249,6 +252,7 @@ public final class AppStore {
             current.lastActivity = latest.created
             upsertSpace(current)
         case .refresh:
+            loadedMembers.removeAll()
             if connectionStatus == .signIn { return }
             if connectionStatus == .offline {
                 if let profile = await perform({ try await $0.me() }) {

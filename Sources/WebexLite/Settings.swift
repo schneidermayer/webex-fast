@@ -13,10 +13,11 @@ struct AccountSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Avatar(name: store.me.displayName, status: store.me.status, size: 44)
+                Avatar(name: store.me.displayName, status: store.me.status, size: 44, image: store.me.avatar)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(store.me.displayName).font(.title2.bold())
-                    Text(store.connectionStatus.rawValue).foregroundStyle(.secondary)
+                    Text(store.me.email.isEmpty ? store.connectionStatus.rawValue : store.me.email)
+                        .foregroundStyle(.secondary).textSelection(.enabled)
                 }
                 Spacer()
                 if store.mode == .live || store.hasKeychainToken {
