@@ -3,26 +3,24 @@ import Testing
 @testable import WebexCore
 
 struct WebexLoginTests {
-    let login = WebexLogin(clientID: "test-client", secret: "private-secret")
+    let login = WebexLogin(slotID: "slot-id", slotState: "slot-state", expires: .distantFuture)
 
-    @Test func browserRequestKeepsCredentialsPrivate() throws {
+    @Test func browserRequestUsesOfficialHelperFlow() throws {
         let url = login.authorizationURL
         let items = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
-        #expect(url.host == "webexapis.com")
-        #expect(!url.absoluteString.contains(login.secret))
-        #expect(!url.absoluteString.contains(login.verifier))
-        #expect(items.contains(URLQueryItem(name: "redirect_uri", value: WebexLogin.redirect)))
-        #expect(items.contains(URLQueryItem(name: "code_challenge_method", value: "S256")))
-        #expect(items.first { $0.name == "code_challenge" }?.value?.count == 43)
+        #expect(url.host == "idbroker.webex.com")
+        #expect(url.path == "/idb/oauth2/v1/authorize")
+        #expect(items == [URLQueryItem(name: "goto", value: "slot-state")])
+        #expect(!url.absoluteString.contains("client_id"))
+        #expect(!url.absoluteString.contains("client_secret"))
     }
 
-    @Test func callbackBoundToRequest() throws {
-        let url = WebexLogin.redirect + "?state=\(login.state)&code=a%2Bb"
-        #expect(try login.code(from: URL(string: url)!) == "a+b")
-        for invalid in [url + "&state=other", url + "&code=other", url + "&error=access_denied",
-                        url.replacingOccurrences(of: login.state, with: "wrong"),
-                        url.replacingOccurrences(of: "oauth/", with: "other/")] {
-            #expect(throws: WebexError.self) { try login.code(from: URL(string: invalid)!) }
+    @Test func authorizationCodeRequiresOneNonemptyValue() throws {
+        #expect(try WebexLogin.authorizationCode(from: Data(#"{"code":"a+b"}"#.utf8)) == "a+b")
+        for invalid in [#"{"code":""}"#, #"{"code":null}"#, #"{}"#] {
+            #expect(throws: WebexError.self) {
+                try WebexLogin.authorizationCode(from: Data(invalid.utf8))
+            }
         }
     }
 
