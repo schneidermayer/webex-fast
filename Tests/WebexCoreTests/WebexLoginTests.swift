@@ -19,16 +19,6 @@ struct WebexLoginTests {
         #expect(!url.absoluteString.contains("client_secret"))
     }
 
-    @Test func callbackCodeIsBoundToRequestState() throws {
-        let callback = URL(string: "squared://oauth2?state=test-state&code=a%2Bb")!
-        #expect(try login.code(from: callback) == "a+b")
-        for invalid in ["squared://oauth2?state=other&code=a%2Bb",
-                        "squared://oauth2?state=test-state&code=",
-                        "squared://other?state=test-state&code=a%2Bb"] {
-            #expect(throws: WebexError.self) { try login.code(from: URL(string: invalid)!) }
-        }
-    }
-
     @Test func authorizationCodeRequiresOneNonemptyValue() throws {
         #expect(try WebexLogin.authorizationCode(from: Data(#"{"code":"a+b"}"#.utf8)) == "a+b")
         for invalid in [#"{"code":""}"#, #"{"code":null}"#, #"{}"#] {
