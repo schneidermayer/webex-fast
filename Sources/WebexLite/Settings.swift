@@ -12,7 +12,6 @@ struct AccountSheet: View {
     @AppStorage("notifications") private var notifications = false
     @State private var requesting = false
     @Environment(\.webAuthenticationSession) private var browser
-    @State private var loginEmail = ""
     @State private var token = ""
     @State private var connecting = false
 
@@ -53,14 +52,11 @@ struct AccountSheet: View {
                 .foregroundStyle(.secondary)
             Text("Uses the same sign-in as the Webex app. Session tokens are saved in Keychain.")
                 .foregroundStyle(.secondary)
-            TextField("Work email", text: $loginEmail)
-                .textContentType(.emailAddress)
             Button("Sign in with Webex") {
                 connecting = true
                 Task { await signIn() }
             }
             .buttonStyle(.borderedProminent)
-            .disabled(loginEmail.trimmed.isEmpty)
             DisclosureGroup("Use an access token") {
                 HStack {
                     SecureField("Personal or OAuth token", text: $token)
@@ -90,11 +86,10 @@ struct AccountSheet: View {
         defer { connecting = false }
         store.errorBanner = nil
         do {
-            let login = try await WebexLogin.begin(email: loginEmail.trimmed)
-            async let code = login.code()
-            _ = try await browser.authenticate(using: login.authorizationURL,
-                                               callbackURLScheme: WebexLogin.scheme)
-            if try await store.signIn(login, code: code) { dismiss() }
+            let login = try await WebexLogin.begin()
+            let callback = try await browser.authenticate(using: login.authorizationURL,
+                                                          callbackURLScheme: WebexLogin.scheme)
+            if try await store.signIn(login, code: login.code(from: callback)) { dismiss() }
         } catch ASWebAuthenticationSessionError.canceledLogin {
             return
         } catch {

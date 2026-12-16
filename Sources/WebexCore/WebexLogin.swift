@@ -4,34 +4,28 @@ import Foundation
 public struct WebexLogin: Sendable {
     public static let scheme = "squared"
     public static let redirect = scheme + "://oauth2"
-    private static let clientID = "C70e4e60e38d9914894b5f284eae801eb07e22c997b5e6dbf726907ff113f1903"
-    private static let secret = "91bd597ac08388493484ec8baf2392eceb2094a37007e7f99509371a5828b3fa"
+    private static let clientID = "Ccb2581f071a0714c8ab7d4777f70ebed26f1ef5f3261597f00afbb3a53c1ad88"
+    private static let secret = "3139c95731c7718f110fcca3609d6f688b66f1d38da362b639d6fb2e83b67753"
+    private static let deviceID = "6df58e7269db64bdc4c9297ccd7257f6ad7bc0d0bbd1ff827edcb3eddf0441e3"
     private static let helper = "https://oauth-helper-k.wbx2.com/helperservice/v1/actions/"
-    private static let scopes = "Identity:Organization Identity:SCIM spark:all webexsquare:get_conversation"
-    private let slotID: String
+    private static let scopes = "Identity:Config Identity:Organization Identity:SCIM bc-sp-standard:user cloudMeetings:cmr identity:things_read identity:things_rw identity:tokens_rw meeting:login meeting:recordings_read meeting:schedules_read spark:all spark:calendar_read spark:calls_read spark:calls_write spark:e2ei spark:hotdesking_sessions_read spark:hotdesking_sessions_write webex-squared:draft_create webex-squared:get_meeting webex-squared:reminder webexsquare:create_locus webexsquare:get_conversation"
     private let slotState: String
-    private let expires: Date
     private let state: String
     let verifier: String
 
     public init() {
-        slotID = ""
         slotState = ""
-        expires = .distantFuture
         state = ""
         verifier = ""
     }
 
-    init(slotID: String, slotState: String, expires: Date, state: String = "test-state",
-         verifier: String = "test-verifier") {
-        self.slotID = slotID
+    init(slotState: String, state: String = "test-state", verifier: String = "test-verifier") {
         self.slotState = slotState
-        self.expires = expires
         self.state = state
         self.verifier = verifier
     }
 
-    public static func begin(email: String) async throws -> Self {
+    public static func begin() async throws -> Self {
         struct Slot: Decodable {
             let slotId: String
             let slotState: String
@@ -40,7 +34,7 @@ public struct WebexLogin: Sendable {
         let state = UUID().uuidString.replacingOccurrences(of: "-", with: "")
         let verifier = state + UUID().uuidString.replacingOccurrences(of: "-", with: "")
         let (data, response) = try await helper("GetSlot", [
-            "slotStateParam": email, "slotType": "mac_wxa", "isLogout": false,
+            "slotStateParam": "", "slotType": "mac_wxa", "isLogout": false,
             "isOTPEnabled": true, "theme": "light",
         ])
         guard response.statusCode == 200 else { throw WebexError.invalidInput("Couldn’t start Webex sign-in.") }
@@ -48,8 +42,7 @@ public struct WebexLogin: Sendable {
         guard !slot.slotId.isEmpty, !slot.slotState.isEmpty, slot.expiresIn > 0 else {
             throw URLError(.badServerResponse)
         }
-        return Self(slotID: slot.slotId, slotState: slot.slotState,
-                    expires: Date().addingTimeInterval(slot.expiresIn), state: state, verifier: verifier)
+        return Self(slotState: slot.slotState, state: state, verifier: verifier)
     }
 
     public var authorizationURL: URL {
@@ -84,35 +77,28 @@ public struct WebexLogin: Sendable {
         return (data, response)
     }
 
-    static func authorizationCode(from data: Data) throws -> String {
-        struct Grant: Decodable { let code: String? }
-        guard let code = try JSONDecoder().decode(Grant.self, from: data).code, !code.isEmpty else {
-            throw WebexError.invalidInput("Invalid Webex sign-in response. Please try again.")
-        }
+    public func code(from callback: URL) throws -> String {
+        let invalid = WebexError.invalidInput("Invalid Webex sign-in response. Please try again.")
+        guard var url = URLComponents(url: callback, resolvingAgainstBaseURL: false) else { throw invalid }
+        let items = url.queryItems ?? []
+        url.query = nil
+        guard url.string == Self.redirect, items.filter({ $0.name == "state" }).map(\.value) == [state]
+        else { throw invalid }
+        let codes = items.filter { $0.name == "code" }
+        guard codes.count == 1, let code = codes.first?.value, !code.isEmpty else { throw invalid }
         return code
     }
 
-    public func code() async throws -> String {
-        while Date() < expires {
-            let (data, response) = try await Self.helper("GetAuthZCode", ["slotId": slotID, "OTP": ""])
-            if response.statusCode == 200 { return try Self.authorizationCode(from: data) }
-            guard response.statusCode == 404 else {
-                throw WebexError.invalidInput("Webex sign-in didn’t complete. Please try again.")
-            }
-            try await Task.sleep(for: .seconds(2))
-        }
-        throw WebexError.invalidInput("Webex sign-in timed out. Please try again.")
-    }
-
     static func tokenRequest(_ fields: [String: String]) -> URLRequest {
-        var request = URLRequest(url: URL(string: "https://idbroker.webex.com/idb/oauth2/v1/access_token?self_contained_token=true&token_version=2")!)
+        var request = URLRequest(url: URL(string: "https://idbroker-eu.webex.com/idb/oauth2/v1/access_token?self_contained_token=true&token_version=2")!)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue("sparkmac/46.11.0.36194", forHTTPHeaderField: "User-Agent")
-        let credentials = Data("\(Self.clientID):\(Self.secret)".utf8).base64EncodedString()
-        request.setValue("Basic \(credentials)", forHTTPHeaderField: "Authorization")
         var form = URLComponents()
-        form.queryItems = fields.map { URLQueryItem(name: $0.key, value: $0.value) }
+        let parameters = fields.merging([
+            "client_id": Self.clientID, "client_secret": Self.secret, "device_id": Self.deviceID,
+        ]) { _, new in new }
+        form.queryItems = parameters.map { URLQueryItem(name: $0.key, value: $0.value) }
         request.httpBody = form.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B").data(using: .utf8)
         return request
     }

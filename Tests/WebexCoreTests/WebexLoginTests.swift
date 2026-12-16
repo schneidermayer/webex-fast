@@ -3,7 +3,7 @@ import Testing
 @testable import WebexCore
 
 struct WebexLoginTests {
-    let login = WebexLogin(slotID: "slot-id", slotState: "slot-state", expires: .distantFuture)
+    let login = WebexLogin(slotState: "slot-state")
 
     @Test func browserRequestUsesOfficialHelperFlow() throws {
         let url = login.authorizationURL
@@ -23,29 +23,30 @@ struct WebexLoginTests {
         #expect(!url.absoluteString.contains("client_secret"))
     }
 
-    @Test func authorizationCodeRequiresOneNonemptyValue() throws {
-        #expect(try WebexLogin.authorizationCode(from: Data(#"{"code":"a+b"}"#.utf8)) == "a+b")
-        for invalid in [#"{"code":""}"#, #"{"code":null}"#, #"{}"#] {
-            #expect(throws: WebexError.self) {
-                try WebexLogin.authorizationCode(from: Data(invalid.utf8))
-            }
+    @Test func callbackCodeIsBoundToRequestState() throws {
+        let callback = URL(string: "squared://oauth2?state=test-state&code=a%2Bb")!
+        #expect(try login.code(from: callback) == "a+b")
+        for invalid in ["squared://oauth2?state=other&code=a%2Bb",
+                        "squared://oauth2?state=test-state&code=",
+                        "squared://other?state=test-state&code=a%2Bb"] {
+            #expect(throws: WebexError.self) { try login.code(from: URL(string: invalid)!) }
         }
     }
 
-    @Test func tokenRequestUsesBasicClientAuthentication() throws {
+    @Test func tokenRequestMatchesNativeFormAuthentication() throws {
         let request = WebexLogin.tokenRequest([
             "grant_type": "authorization_code", "code": "a+b", "code_verifier": "test-verifier",
         ])
-        #expect(request.url?.host == "idbroker.webex.com")
+        #expect(request.url?.host == "idbroker-eu.webex.com")
         #expect(request.url?.query == "self_contained_token=true&token_version=2")
-        #expect(request.value(forHTTPHeaderField: "Authorization") ==
-            "Basic QzcwZTRlNjBlMzhkOTkxNDg5NGI1ZjI4NGVhZTgwMWViMDdlMjJjOTk3YjVlNmRiZjcyNjkwN2ZmMTEzZjE5MDM6OTFiZDU5N2FjMDgzODg0OTM0ODRlYzhiYWYyMzkyZWNlYjIwOTRhMzcwMDdlN2Y5OTUwOTM3MWE1ODI4YjNmYQ==")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
         let body = String(decoding: try #require(request.httpBody), as: UTF8.self)
         #expect(body.contains("code=a%2Bb"))
         #expect(body.contains("grant_type=authorization_code"))
         #expect(body.contains("code_verifier=test-verifier"))
-        #expect(!body.contains("client_id"))
-        #expect(!body.contains("client_secret"))
+        #expect(body.contains("client_id=Ccb2581f071a0714c8ab7d4777f70ebed26f1ef5f3261597f00afbb3a53c1ad88"))
+        #expect(body.contains("client_secret=3139c95731c7718f110fcca3609d6f688b66f1d38da362b639d6fb2e83b67753"))
+        #expect(body.contains("device_id=6df58e7269db64bdc4c9297ccd7257f6ad7bc0d0bbd1ff827edcb3eddf0441e3"))
     }
 
     @Test func concurrentRefreshSharesOneResult() async throws {
