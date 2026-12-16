@@ -32,8 +32,9 @@ public struct WebexLogin: Sendable {
             let slotState: String
             let expiresIn: TimeInterval
         }
+        let state = UUID().uuidString
         let (data, response) = try await helper("GetSlot", [
-            "slotStateParam": "", "slotType": "mac_wxa", "isLogout": false,
+            "slotStateParam": state, "slotType": "mac_wxa", "isLogout": false,
             "isOTPEnabled": true, "theme": "light",
         ])
         guard response.statusCode == 200 else { throw WebexError.invalidInput("Couldn’t start Webex sign-in.") }
@@ -42,7 +43,7 @@ public struct WebexLogin: Sendable {
             throw URLError(.badServerResponse)
         }
         return Self(slotID: slot.slotId, slotState: slot.slotState,
-                    expires: Date().addingTimeInterval(slot.expiresIn))
+                    expires: Date().addingTimeInterval(slot.expiresIn), state: state)
     }
 
     public var authorizationURL: URL {
