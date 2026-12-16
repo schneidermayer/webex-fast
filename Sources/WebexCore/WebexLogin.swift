@@ -78,7 +78,7 @@ public struct WebexLogin: Sendable {
         return code
     }
 
-    func code() async throws -> String {
+    public func code() async throws -> String {
         while Date() < expires {
             let (data, response) = try await Self.helper("GetAuthZCode", ["slotId": slotID, "OTP": ""])
             if response.statusCode == 200 { return try Self.authorizationCode(from: data) }

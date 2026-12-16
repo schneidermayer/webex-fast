@@ -1,4 +1,4 @@
-import AppKit
+import AuthenticationServices
 import SwiftUI
 import UserNotifications
 import WebexCore
@@ -11,6 +11,7 @@ struct AccountSheet: View {
     @AppStorage("demoDevices") private var demoDevices = false
     @AppStorage("notifications") private var notifications = false
     @State private var requesting = false
+    @Environment(\.webAuthenticationSession) private var browser
     @State private var token = ""
     @State private var connecting = false
 
@@ -86,8 +87,12 @@ struct AccountSheet: View {
         store.errorBanner = nil
         do {
             let login = try await WebexLogin.begin()
-            NSWorkspace.shared.open(login.authorizationURL)
-            if try await store.signIn(login) { dismiss() }
+            async let code = login.code()
+            _ = try await browser.authenticate(using: login.authorizationURL,
+                                               callbackURLScheme: WebexLogin.scheme)
+            if try await store.signIn(login, code: code) { dismiss() }
+        } catch ASWebAuthenticationSessionError.canceledLogin {
+            return
         } catch {
             store.errorBanner = error.localizedDescription
         }

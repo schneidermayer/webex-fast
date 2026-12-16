@@ -112,9 +112,9 @@ public final class AppStore {
         return await connect(WebexAPI(token: token.trimmed), persistToken: persistToken)
     }
 
-    public func signIn(_ login: WebexLogin) async throws -> Bool {
+    public func signIn(_ login: WebexLogin, code: String) async throws -> Bool {
         let session = try await login.exchange([
-            "grant_type": "authorization_code", "code": try login.code(),
+            "grant_type": "authorization_code", "code": code,
             "redirect_uri": WebexLogin.redirect,
         ])
         return try await connect(WebexAPI(login: session), persistToken: true, credential: session.stored)
