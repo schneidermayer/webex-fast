@@ -6,20 +6,24 @@ public struct WebexLogin: Sendable {
     private static let clientID = "Ccb2581f071a0714c8ab7d4777f70ebed26f1ef5f3261597f00afbb3a53c1ad88"
     private static let secret = "3139c95731c7718f110fcca3609d6f688b66f1d38da362b639d6fb2e83b67753"
     private static let helper = "https://oauth-helper-k.wbx2.com/helperservice/v1/actions/"
+    private static let scopes = "Identity:Organization Identity:SCIM spark:all webexsquare:get_conversation"
     private let slotID: String
     private let slotState: String
     private let expires: Date
+    private let state: String
 
     public init() {
         slotID = ""
         slotState = ""
         expires = .distantFuture
+        state = UUID().uuidString
     }
 
-    init(slotID: String, slotState: String, expires: Date) {
+    init(slotID: String, slotState: String, expires: Date, state: String = "test-state") {
         self.slotID = slotID
         self.slotState = slotState
         self.expires = expires
+        self.state = state
     }
 
     public static func begin() async throws -> Self {
@@ -43,7 +47,14 @@ public struct WebexLogin: Sendable {
 
     public var authorizationURL: URL {
         var url = URLComponents(string: "https://idbroker.webex.com/idb/oauth2/v1/authorize")!
-        url.queryItems = [URLQueryItem(name: "goto", value: slotState)]
+        url.queryItems = [
+            URLQueryItem(name: "response_type", value: "code"),
+            URLQueryItem(name: "client_id", value: Self.clientID),
+            URLQueryItem(name: "redirect_uri", value: Self.redirect),
+            URLQueryItem(name: "state", value: state),
+            URLQueryItem(name: "scope", value: Self.scopes),
+            URLQueryItem(name: "goto", value: slotState),
+        ]
         return url.url!
     }
 

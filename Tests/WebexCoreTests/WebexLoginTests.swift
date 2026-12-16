@@ -10,8 +10,12 @@ struct WebexLoginTests {
         let items = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
         #expect(url.host == "idbroker.webex.com")
         #expect(url.path == "/idb/oauth2/v1/authorize")
-        #expect(items == [URLQueryItem(name: "goto", value: "slot-state")])
-        #expect(!url.absoluteString.contains("client_id"))
+        #expect(items.contains(URLQueryItem(name: "response_type", value: "code")))
+        #expect(items.contains(URLQueryItem(name: "redirect_uri", value: "squared://oauth2")))
+        #expect(items.contains(URLQueryItem(name: "state", value: "test-state")))
+        #expect(items.contains(URLQueryItem(name: "goto", value: "slot-state")))
+        #expect(items.contains { $0.name == "client_id" && $0.value?.hasPrefix("C") == true })
+        #expect(items.contains { $0.name == "scope" && $0.value?.contains("spark:all") == true })
         #expect(!url.absoluteString.contains("client_secret"))
     }
 
