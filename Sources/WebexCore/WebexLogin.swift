@@ -102,15 +102,21 @@ public struct WebexLogin: Sendable {
         throw WebexError.invalidInput("Webex sign-in timed out. Please try again.")
     }
 
-    func exchange(_ fields: [String: String], id: UUID = UUID()) async throws -> WebexSession {
+    static func tokenRequest(_ fields: [String: String]) -> URLRequest {
         var request = URLRequest(url: URL(string: "https://idbroker.webex.com/idb/oauth2/v1/access_token")!)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue("sparkmac/46.11.0.36194", forHTTPHeaderField: "User-Agent")
+        let credentials = Data("\(Self.clientID):\(Self.secret)".utf8).base64EncodedString()
+        request.setValue("Basic \(credentials)", forHTTPHeaderField: "Authorization")
         var form = URLComponents()
-        let parameters = fields.merging(["client_id": Self.clientID, "client_secret": Self.secret]) { _, new in new }
-        form.queryItems = parameters.map { URLQueryItem(name: $0.key, value: $0.value) }
+        form.queryItems = fields.map { URLQueryItem(name: $0.key, value: $0.value) }
         request.httpBody = form.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B").data(using: .utf8)
+        return request
+    }
+
+    func exchange(_ fields: [String: String], id: UUID = UUID()) async throws -> WebexSession {
+        let request = Self.tokenRequest(fields)
         let session = URLSession(configuration: .ephemeral)
         defer { session.finishTasksAndInvalidate() }
         let (data, response) = try await session.data(for: request)

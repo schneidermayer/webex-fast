@@ -38,6 +38,18 @@ struct WebexLoginTests {
         }
     }
 
+    @Test func tokenRequestUsesBasicClientAuthentication() throws {
+        let request = WebexLogin.tokenRequest(["grant_type": "authorization_code", "code": "a+b"])
+        #expect(request.url?.host == "idbroker.webex.com")
+        #expect(request.value(forHTTPHeaderField: "Authorization") ==
+            "Basic Q2NiMjU4MWYwNzFhMDcxNGM4YWI3ZDQ3NzdmNzBlYmVkMjZmMWVmNWYzMjYxNTk3ZjAwYWZiYjNhNTNjMWFkODg6MzEzOWM5NTczMWM3NzE4ZjExMGZjY2EzNjA5ZDZmNjg4YjY2ZjFkMzhkYTM2MmI2MzlkNmZiMmU4M2I2Nzc1Mw==")
+        let body = String(decoding: try #require(request.httpBody), as: UTF8.self)
+        #expect(body.contains("code=a%2Bb"))
+        #expect(body.contains("grant_type=authorization_code"))
+        #expect(!body.contains("client_id"))
+        #expect(!body.contains("client_secret"))
+    }
+
     @Test func concurrentRefreshSharesOneResult() async throws {
         let saved = WebexSession(id: UUID(), clientID: "id", secret: "secret", access: "old",
                                  refresh: "refresh", expires: .distantPast)
