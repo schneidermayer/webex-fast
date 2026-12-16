@@ -88,9 +88,13 @@ struct AccountSheet: View {
         do {
             let login = try await WebexLogin.begin()
             async let code = login.code()
-            _ = try await browser.authenticate(using: login.authorizationURL,
-                                               callbackURLScheme: WebexLogin.scheme)
-            if try await store.signIn(login, code: code) { dismiss() }
+            let callback = try await browser.authenticate(using: login.authorizationURL,
+                                                          callbackURLScheme: WebexLogin.scheme)
+            if let code = try? login.code(from: callback) {
+                if try await store.signIn(login, code: code) { dismiss() }
+            } else if try await store.signIn(login, code: code) {
+                dismiss()
+            }
         } catch ASWebAuthenticationSessionError.canceledLogin {
             return
         } catch {

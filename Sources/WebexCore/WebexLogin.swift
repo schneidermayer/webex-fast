@@ -78,6 +78,18 @@ public struct WebexLogin: Sendable {
         return code
     }
 
+    public func code(from callback: URL) throws -> String {
+        let invalid = WebexError.invalidInput("Invalid Webex sign-in response. Please try again.")
+        guard var url = URLComponents(url: callback, resolvingAgainstBaseURL: false) else { throw invalid }
+        let items = url.queryItems ?? []
+        url.query = nil
+        guard url.string == Self.redirect, items.filter({ $0.name == "state" }).map(\.value) == [state]
+        else { throw invalid }
+        let codes = items.filter { $0.name == "code" }
+        guard codes.count == 1, let code = codes.first?.value, !code.isEmpty else { throw invalid }
+        return code
+    }
+
     public func code() async throws -> String {
         while Date() < expires {
             let (data, response) = try await Self.helper("GetAuthZCode", ["slotId": slotID, "OTP": ""])
