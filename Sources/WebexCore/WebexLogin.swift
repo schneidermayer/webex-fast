@@ -114,8 +114,10 @@ public struct WebexLogin: Sendable {
         let session = URLSession(configuration: .ephemeral)
         defer { session.finishTasksAndInvalidate() }
         let (data, response) = try await session.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-            throw WebexError.invalidInput("Webex rejected the sign-in. Please try again.")
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            let status = (response as? HTTPURLResponse)?.statusCode.description ?? "network error"
+            let detail = String(decoding: data.prefix(500), as: UTF8.self)
+            throw WebexError.invalidInput("Webex token exchange failed (\(status)): \(detail)")
         }
         struct Tokens: Decodable {
             let access_token: String
