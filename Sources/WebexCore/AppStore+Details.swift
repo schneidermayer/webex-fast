@@ -99,9 +99,24 @@ extension AppStore {
             guard !Task.isCancelled, let found = await quietly({
                 try await $0.details(roomId: roomId, from: first.created)
             }), !Task.isCancelled else { return }
-            let changed = found.filter { details[$0.key] != $0.value }
-            if !changed.isEmpty { details.merge(changed) { $1 } }
+            merge(found)
         }
+    }
+
+    func merge(_ found: [String: MessageDetails]) {
+        var found = found
+        for (id, changes) in reacted {
+            guard let reactions = found[id]?.reactions else { continue }
+            let pending = changes.filter { name, change in
+                let reaction = reactions.first { $0.name == name }
+                let signs = [reaction?.isMine == true, reaction?.people.contains(me.id) == true]
+                return signs != [change.added, change.added] && change.date.timeIntervalSinceNow > -120
+            }
+            reacted[id] = pending.isEmpty ? nil : pending
+            if !pending.isEmpty { found[id]?.reactions = details[id]?.reactions ?? [] }
+        }
+        let changed = found.filter { details[$0.key] != $0.value }
+        if !changed.isEmpty { details.merge(changed) { $1 } }
     }
 
     public func toggleReaction(_ name: String, on message: Message) async {
@@ -123,12 +138,22 @@ extension AppStore {
             reactions.append(Reaction(name: name, count: 1, people: [me.id], ownId: ""))
         }
         details[message.id, default: MessageDetails()].reactions = reactions
+        reacted[message.id, default: [:]][name] = (own == nil, .now)
         let person = me
-        let done: Void? = await perform {
-            if let own { try await $0.removeReaction(own, from: message, by: person) }
-            else { try await $0.react(with: name, to: message, by: person) }
+        let id: String? = await perform {
+            if let own {
+                try await $0.removeReaction(own, from: message, by: person)
+                return own
+            }
+            return try await $0.react(with: name, to: message, by: person)
         }
-        if done == nil { details[message.id] = previous } else { refreshDetails() }
+        guard let id else {
+            details[message.id] = previous
+            reacted[message.id]?[name] = nil
+            return
+        }
+        guard own == nil, let index = details[message.id]?.reactions.firstIndex(where: { $0.name == name }) else { return }
+        details[message.id]?.reactions[index].ownId = id
     }
 
     public func image(_ picture: EncryptedImage) async -> Data? {

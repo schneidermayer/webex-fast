@@ -82,7 +82,7 @@ extension WebexAPI {
         return details
     }
 
-    public func react(with name: String, to message: Message, by person: Person) async throws {
+    public func react(with name: String, to message: Message, by person: Person) async throws -> String {
         let url = try await conversation(message.roomId)
         let parent = message.id.webexResourceId
         async let room = services.send("GET", url, query: ["activitiesLimit": "0", "includeParticipants": "false"]).0
@@ -102,11 +102,13 @@ extension WebexAPI {
             "modifier": .string(try key.encrypt(modifier)),
             "modifierHmac": .string(signer.reactionHMAC(parent: parent, name: name + modifier)),
         ]
-        try await post("add", object: reaction, in: message.roomId, by: person, extra: [
+        let reply = try await post("add", object: reaction, in: message.roomId, by: person, extra: [
             "parent": ["type": "reaction", "id": .string(parent)], "encryptionKeyUrl": .string(uri),
         ], target: [
             "defaultActivityEncryptionKeyUrl": .string(uri), "kmsResourceObjectUrl": try await room.kmsResourceObjectUrl,
         ])
+        guard let id = reply.id.string else { throw URLError(.badServerResponse) }
+        return id
     }
 
     public func removeReaction(_ id: String, from message: Message, by person: Person) async throws {
@@ -118,8 +120,9 @@ extension WebexAPI {
         try await post("acknowledge", object: object, in: message.roomId, by: person)
     }
 
+    @discardableResult
     private func post(_ verb: String, object: JSON, in roomId: String, by person: Person,
-                      extra: [String: JSON] = [:], target: [String: JSON] = [:]) async throws {
+                      extra: [String: JSON] = [:], target: [String: JSON] = [:]) async throws -> JSON {
         let url = try await conversation(roomId)
         let room: [String: JSON] = [
             "objectType": "conversation", "id": .string(roomId.webexResourceId), "url": .string(url.absoluteString),
@@ -129,8 +132,8 @@ extension WebexAPI {
             "actor": ["objectType": "person", "id": .string(person.id.webexResourceId)],
             "object": object, "target": .object(room.merging(target) { $1 }),
         ]
-        try await services.send("POST", url.appending(path: "activities"), query: ["personRefresh": "true"],
-                                body: .object(activity.merging(extra) { $1 }))
+        return try await services.send("POST", url.appending(path: "activities"), query: ["personRefresh": "true"],
+                                       body: .object(activity.merging(extra) { $1 })).0
     }
 
     public func image(_ picture: EncryptedImage) async throws -> Data {

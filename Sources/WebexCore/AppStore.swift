@@ -45,6 +45,8 @@ public final class AppStore {
     public internal(set) var seen: [String: [String: Date]] = [:]
     public internal(set) var pictures: [String: EncryptedImage] = [:]
     public var sendsReceipts = false
+    /// My changes that the server’s summaries may not include yet.
+    @ObservationIgnored var reacted: [String: [String: (added: Bool, date: Date)]] = [:]
     @ObservationIgnored var acknowledged: [String: String] = [:]
     @ObservationIgnored var detailsTask: Task<Void, Never>?
     @ObservationIgnored private var spacesTask: Task<Void, Never>?
@@ -200,6 +202,7 @@ public final class AppStore {
         seen = [:]
         pictures = [:]
         acknowledged = [:]
+        reacted = [:]
         detailsTask?.cancel()
         spacesTask?.cancel()
         teams = cache.loadTeams()

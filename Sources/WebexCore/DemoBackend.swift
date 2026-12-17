@@ -142,7 +142,7 @@ public actor DemoBackend: WebexBackend {
         return details
     }
 
-    public func react(with name: String, to message: Message, by person: Person) {
+    public func react(with name: String, to message: Message, by person: Person) -> String {
         var list = reactions[message.id] ?? []
         let index = list.firstIndex { $0.name == name } ?? list.endIndex
         if index == list.endIndex { list.append(Reaction(name: name, count: 0, people: [])) }
@@ -150,6 +150,7 @@ public actor DemoBackend: WebexBackend {
         list[index].people.append(person.id)
         list[index].ownId = name
         reactions[message.id] = list
+        return name
     }
 
     public func removeReaction(_ id: String, from message: Message, by person: Person) {

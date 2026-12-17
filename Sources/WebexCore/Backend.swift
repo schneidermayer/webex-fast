@@ -27,7 +27,8 @@ public protocol WebexBackend: Sendable {
     func download(_ url: URL) async throws -> Download
     func info(roomId: String) async throws -> SpaceInfo
     func details(roomId: String, from: Date) async throws -> [String: MessageDetails]
-    func react(with name: String, to message: Message, by person: Person) async throws
+    /// Returns the id that removes the reaction.
+    func react(with name: String, to message: Message, by person: Person) async throws -> String
     func removeReaction(_ id: String, from message: Message, by person: Person) async throws
     func acknowledge(_ message: Message, by person: Person) async throws
     func image(_ picture: EncryptedImage) async throws -> Data

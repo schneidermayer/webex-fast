@@ -68,6 +68,13 @@ import Testing
         let message = try #require(store.currentMessages.last)
         await store.toggleReaction("heart", on: message)
         #expect(store.details[message.id]?.reactions.contains { $0.name == "heart" && $0.isMine && $0.count == 1 } == true)
+        store.merge([message.id: MessageDetails()])
+        #expect(store.details[message.id]?.reactions.isEmpty == false)
+        await store.toggleReaction("heart", on: message)
+        #expect(store.details[message.id]?.reactions.contains { $0.name == "heart" } == false)
+        // The server still counts me for a while.
+        store.merge([message.id: MessageDetails(reactions: [Reaction(name: "heart", count: 1, people: [store.me.id])])])
+        #expect(store.details[message.id]?.reactions.contains { $0.name == "heart" } == false)
         let found = try await DemoBackend().details(roomId: message.roomId, from: .distantPast)
         #expect(found["m-e6"]?.reactions.first?.emoji == "👍")
         #expect(Reaction.name(for: "👍") == "thumbsup")
