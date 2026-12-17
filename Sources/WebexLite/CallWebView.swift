@@ -85,13 +85,8 @@ struct CallWebView: NSViewRepresentable {
     static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) {
         coordinator.observers.removeAll()
         coordinator.browser.closePopups()
-        view.uiDelegate = nil
-        view.navigationDelegate = nil
         view.configuration.userContentController.removeScriptMessageHandler(forName: "loopback")
-        view.stopLoading()
-        view.setCameraCaptureState(.none, completionHandler: nil)
-        view.setMicrophoneCaptureState(.none, completionHandler: nil)
-        view.loadHTMLString("", baseURL: nil)
+        view.shutDown()
         let media = coordinator.media
         if media.webView === view {
             media.webView = nil

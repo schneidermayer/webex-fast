@@ -41,7 +41,7 @@ class MediaPermissionDelegate: NSObject, WKUIDelegate {
 }
 
 /// What Webex’s meeting page expects from a browser: dialogs, pop-ups and file pickers.
-final class BrowserDelegate: MediaPermissionDelegate, WKNavigationDelegate {
+final class BrowserDelegate: MediaPermissionDelegate, WKNavigationDelegate, NSWindowDelegate {
     private var popups: [WKWebView: NSWindow] = [:]
     var onClose: () -> Void = {}
     var onError: (String) -> Void = { _ in }
@@ -60,8 +60,13 @@ final class BrowserDelegate: MediaPermissionDelegate, WKNavigationDelegate {
     }
 
     func closePopups() {
-        popups.values.forEach { $0.close() }
-        popups.removeAll()
+        for window in Array(popups.values) { window.close() }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let view = popups.first(where: { $0.value === notification.object as? NSWindow })?.key else { return }
+        popups[view] = nil
+        view.shutDown()
     }
 
     func webView(_ view: WKWebView, createWebViewWith config: WKWebViewConfiguration,
@@ -78,6 +83,7 @@ final class BrowserDelegate: MediaPermissionDelegate, WKNavigationDelegate {
         let window = NSWindow(contentRect: popup.frame, styleMask: [.titled, .closable, .resizable],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        window.delegate = self
         window.title = "Webex"
         window.contentView = popup
         window.center()
@@ -87,7 +93,7 @@ final class BrowserDelegate: MediaPermissionDelegate, WKNavigationDelegate {
     }
 
     func webViewDidClose(_ view: WKWebView) {
-        if let window = popups.removeValue(forKey: view) { window.close() } else { onClose() }
+        if let window = popups[view] { window.close() } else { onClose() }
     }
 
     func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
@@ -141,5 +147,17 @@ final class BrowserDelegate: MediaPermissionDelegate, WKNavigationDelegate {
         panel.allowsMultipleSelection = parameters.allowsMultipleSelection
         panel.canChooseDirectories = parameters.allowsDirectories
         return await panel.begin() == .OK ? panel.urls : nil
+    }
+}
+
+extension WKWebView {
+    /// Ends all capture and playback. Closing the window alone leaves the page running.
+    func shutDown() {
+        uiDelegate = nil
+        navigationDelegate = nil
+        stopLoading()
+        setCameraCaptureState(.none, completionHandler: nil)
+        setMicrophoneCaptureState(.none, completionHandler: nil)
+        loadHTMLString("", baseURL: nil)
     }
 }
