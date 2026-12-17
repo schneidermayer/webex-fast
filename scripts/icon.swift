@@ -1,4 +1,4 @@
-// Regenerate Arctic from the installed Webex icon with swift scripts/icon.swift.
+// Regenerate Jade from the installed Webex icon with swift scripts/icon.swift.
 import AppKit
 
 func convert(_ arguments: [String]) throws {
@@ -7,7 +7,7 @@ func convert(_ arguments: [String]) throws {
     guard process.terminationStatus == 0 else { throw CocoaError(.fileWriteUnknown) }
 }
 
-func arctic(_ url: URL) throws -> Data {
+func jade(_ url: URL) throws -> Data {
     guard let image = NSImage(contentsOf: url)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
         throw CocoaError(.fileReadCorruptFile)
     }
@@ -17,7 +17,7 @@ func arctic(_ url: URL) throws -> Data {
     context.draw(image, in: CGRect(x: 0, y: 0, width: size, height: size))
     let bytes = context.data!.assumingMemoryBound(to: UInt8.self)
 
-    // Narrow the hue range toward blue and soften saturation.
+    // Shift the ribbon toward jade while preserving brightness and saturation.
     for offset in stride(from: 0, to: size * size * 4, by: 4) {
         let pixel = bytes + offset
         let (r, g, b) = (Double(pixel[0]), Double(pixel[1]), Double(pixel[2]))
@@ -30,10 +30,10 @@ func arctic(_ url: URL) throws -> Data {
         case g: sector = 2 + (b - r) / chroma
         default: sector = 4 + (r - g) / chroma
         }
-        let hue = (203 + (60 * sector - 180) * 0.48) / 60
+        let hue = (147 + (60 * sector - 210) * 0.82) / 60
         for (channel, phase) in [12.0, 16.0, 14.0].enumerated() {
             let k = (hue + phase).truncatingRemainder(dividingBy: 6)
-            pixel[channel] = UInt8((value - chroma * 0.71 * max(0, min(k - 1, 5 - k, 1))).rounded())
+            pixel[channel] = UInt8((value - chroma * max(0, min(k - 1, 5 - k, 1))).rounded())
         }
     }
     return NSBitmapImageRep(cgImage: context.makeImage()!).representation(using: .png, properties: [:])!
@@ -50,7 +50,7 @@ for size in [16, 32, 128, 256, 512] {
     for factor in 1...2 {
         let file = iconset.appending(path: "icon_\(size)x\(size)\(factor == 2 ? "@2x" : "").png")
         let pixels = size * factor
-        let png = try images[pixels] ?? arctic(file)
+        let png = try images[pixels] ?? jade(file)
         images[pixels] = png
         try png.write(to: file)
     }
