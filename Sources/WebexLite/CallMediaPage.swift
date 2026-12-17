@@ -64,15 +64,9 @@ final class CallMediaPage: NSObject, CallMediaEngine, WKScriptMessageHandler, WK
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.webView === view, let event = message.body as? String else { return }
         switch event {
-        case "connected": onEvent(.connected)
-        case "disconnected": onEvent(.disconnected)
-        case "failed": onEvent(.failed)
-        case "shareEnded": onEvent(.shareEnded)
-        case "cameraLost": onEvent(.cameraLost)
-        case "microphoneLost": onEvent(.microphoneLost)
         case "videoStarted": onVideo(true)
         case "videoStopped": onVideo(false)
-        default: break
+        default: if let event = CallMediaEvent(rawValue: event) { onEvent(event) }
         }
     }
 

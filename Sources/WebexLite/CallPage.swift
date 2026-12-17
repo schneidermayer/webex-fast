@@ -68,11 +68,13 @@ let callPage = """
       return {camera: !!track};
     }
 
-    const servers = relay => relay ? [{urls: relay.urls, username: relay.username, credential: relay.password}] : [];
+    const options = relay => ({
+      iceServers: relay ? [{urls: relay.urls, username: relay.username, credential: relay.password}] : [],
+      bundlePolicy: "max-compat"
+    });
 
     function connect(relay) {
-      const options = {iceServers: servers(relay), bundlePolicy: "max-compat"};
-      connection = new RTCPeerConnection(options);
+      connection = new RTCPeerConnection(options(relay));
       audio = connection.addTransceiver(microphone, {direction: "sendrecv"});
       video = connection.addTransceiver(camera ?? "video", {direction: camera ? "sendrecv" : "recvonly"});
       slides = connection.addTransceiver("video", {direction: "recvonly"});
@@ -118,7 +120,7 @@ let callPage = """
 
     async function createOffer(restart, relay) {
       await settle();
-      if (relay) connection.setConfiguration({iceServers: servers(relay), bundlePolicy: "max-compat"});
+      if (relay) connection.setConfiguration(options(relay));
       await connection.setLocalDescription(await connection.createOffer({iceRestart: restart}));
       await gathered();
       return connection.localDescription.sdp;
@@ -202,9 +204,7 @@ let callPage = """
       }
       if (connection) connection.onconnectionstatechange = null;
       connection?.close();
-      show("self", false);
-      show("remote", false);
-      show("share", false);
+      document.body.className = "";
     }
     window.onpagehide = close;
     </script>

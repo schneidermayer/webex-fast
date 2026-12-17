@@ -15,7 +15,7 @@ public enum CallMediaError: LocalizedError, Equatable {
     }
 }
 
-public enum CallMediaEvent: Equatable, Sendable {
+public enum CallMediaEvent: String, Sendable {
     case connected, disconnected, failed, shareEnded, cameraLost, microphoneLost
 }
 
@@ -147,9 +147,8 @@ final class NativeCall {
     }
 
     private func relay(from answer: RoapMessage?) async throws -> CallRelay? {
-        var answer = answer ?? relayReply
-        if answer == nil, await wait(.seconds(10), until: { self.relayReply != nil }) { answer = relayReply }
-        guard let answer, answer.kind == .relayResponse else { return nil }
+        if answer == nil { _ = await wait(.seconds(10)) { self.relayReply != nil } }
+        guard let answer = answer ?? relayReply, answer.kind == .relayResponse else { return nil }
         if !answer.headers.contains(RoapMessage.noOK) {
             try await send(RoapMessage(.ok, seq: answer.seq))
         }
@@ -166,12 +165,12 @@ final class NativeCall {
             }
         }
         defer { keepAlive.cancel() }
-        _ = await wait(.seconds(3600)) { self.locus?.isInLobby(device: device) != true }
+        _ = await wait(.seconds(3600), every: .milliseconds(250)) { self.locus?.isInLobby(device: device) != true }
     }
 
     private func limitRinging() {
         Task {
-            let answered = await wait(.seconds(90)) { ![.calling, .ringing].contains(self.progress) }
+            let answered = await wait(.seconds(90), every: .seconds(1)) { ![.calling, .ringing].contains(self.progress) }
             guard !answered, !over, let leg else { return }
             // The answer may have been missed.
             if let latest = try? await client.reload(leg.call) { apply(latest) }
@@ -179,11 +178,11 @@ final class NativeCall {
         }
     }
 
-    private func wait(_ limit: Duration, until done: () -> Bool) async -> Bool {
+    private func wait(_ limit: Duration, every pause: Duration = .milliseconds(50), until done: () -> Bool) async -> Bool {
         let deadline = ContinuousClock.now + limit
         while !done() {
             guard !over, .now < deadline else { return false }
-            try? await Task.sleep(for: .milliseconds(50))
+            try? await Task.sleep(for: pause)
         }
         return true
     }
@@ -228,15 +227,14 @@ final class NativeCall {
                     await run(roap.accepted())
                 }
             } catch {
-                if case .send(let message) = action {
-                    // Only a lost offer or answer ends the negotiation.
-                    guard [.offer, .offerResponse, .answer].contains(message.kind) else { continue }
-                    roapError = error
-                    await run(roap.abort())
-                } else {
-                    roapError = error
-                    if case .createOffer = action { await run(roap.abort()) } else { await run(roap.abort(notify: true)) }
+                // Only a lost offer or answer ends the negotiation.
+                if case .send(let message) = action, ![.offer, .offerResponse, .answer].contains(message.kind) { continue }
+                roapError = error
+                let notify = switch action {
+                case .createAnswer, .accept: true
+                case .send, .createOffer: false
                 }
+                await run(roap.abort(notify: notify))
             }
         }
     }

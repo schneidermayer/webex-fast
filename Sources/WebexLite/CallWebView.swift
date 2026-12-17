@@ -48,11 +48,7 @@ struct CallWebView: NSViewRepresentable {
         let config = WKWebViewConfiguration()
         BrowserDelegate.configure(config)
         let coordinator = context.coordinator
-        if call.webLink == nil {
-            config.userContentController.add(coordinator, name: "loopback")
-        }
         let view = WKWebView(frame: .zero, configuration: config)
-        view.navigationDelegate = coordinator
         media.reset()
         media.webView = view
         if let url = call.webLink {
@@ -71,6 +67,8 @@ struct CallWebView: NSViewRepresentable {
             view.navigationDelegate = browser
             view.load(URLRequest(url: url))
         } else {
+            config.userContentController.add(coordinator, name: "loopback")
+            view.navigationDelegate = coordinator
             // WebKit exposes media devices only in secure contexts.
             view.loadHTMLString(loopbackPage, baseURL: URL(string: "https://demo.invalid"))
         }

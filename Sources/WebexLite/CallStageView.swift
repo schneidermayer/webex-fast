@@ -95,6 +95,7 @@ struct CallStageView: View {
         let others = call.participants.filter { !$0.isSelf }
         let sharer = others.first(where: \.isScreenSharing)
         let quiet = !others.contains(where: \.isVideoOn)
+        let name = others.count == 1 ? others[0].name : call.title
         return VStack(spacing: 8) {
             ZStack {
                 NativeCallView(store: store, id: call.id, media: media, quiet: quiet)
@@ -102,8 +103,8 @@ struct CallStageView: View {
                     endedMessage
                 } else if !media.remoteVideo || quiet, sharer == nil {
                     VStack(spacing: 14) {
-                        CallAvatar(store: store, call: call, name: others.count == 1 ? others[0].name : call.title, size: 92)
-                        Text(others.count == 1 ? others[0].name : call.title).font(.title2.weight(.medium))
+                        CallAvatar(store: store, call: call, name: name, size: 92)
+                        Text(name).font(.title2.weight(.medium))
                         if call.phase != .connected {
                             Text(call.phase.label).foregroundStyle(.secondary)
                         } else if others.isEmpty {

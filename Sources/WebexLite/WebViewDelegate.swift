@@ -60,7 +60,7 @@ final class BrowserDelegate: MediaPermissionDelegate, WKNavigationDelegate, NSWi
     }
 
     func closePopups() {
-        for window in Array(popups.values) { window.close() }
+        for window in popups.values { window.close() }
     }
 
     func windowWillClose(_ notification: Notification) {

@@ -36,8 +36,7 @@ struct Locus: Equatable, Sendable {
 
     /// Grows with every change, so late replies can be recognized.
     var revision: Int? {
-        let sequence = json.sequence
-        return (sequence.entries.array.compactMap(\.int) + [sequence.rangeEnd.int].compactMap(\.self)).max()
+        (json.sequence.entries.array + [json.sequence.rangeEnd]).compactMap(\.int).max()
     }
 
     /// A space reuses its address for every call, so one call needs its start time too.
@@ -109,15 +108,13 @@ struct Locus: Equatable, Sendable {
     var participants: [CallParticipant] {
         json.participants.array.filter { $0.state == "JOINED" && $0.removed.bool != true }.map { person in
             let id = person.id.string ?? person["url"].string ?? ""
-            func sends(_ medium: String) -> Bool? {
-                if person.controls[medium].muted.bool == true { return false }
-                return person.status["\(medium)Status"].string.flatMap { status in
-                    ["SENDRECV", "SENDONLY"].contains(status) ? true : ["RECVONLY", "INACTIVE"].contains(status) ? false : nil
-                }
+            func sends(_ medium: String) -> Bool {
+                person.controls[medium].muted.bool != true
+                    && !["RECVONLY", "INACTIVE"].contains(person.status["\(medium)Status"].string)
             }
             return CallParticipant(
                 id: id, name: person.person.name.string ?? "Guest", isSelf: person.identity == me.identity,
-                isMuted: !(sends("audio") ?? true), isVideoOn: sends("video") ?? true, isScreenSharing: id == sharer
+                isMuted: !sends("audio"), isVideoOn: sends("video"), isScreenSharing: id == sharer
             )
         }
     }
