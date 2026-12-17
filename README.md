@@ -34,4 +34,10 @@ swift run -c release webex-lite --benchmark
 
 AI-assisted pull requests and contributions from AI agents are welcome. Read [AGENTS.md](AGENTS.md), keep each PR focused and tell us what changed and how you tested it.
 
+Run `swift test` for the same unit and integration tests as CI. These use local fixtures and need no Webex account.
+
+Run end-to-end and native UI tests only on request, for releases or for features you changed. Select just the affected tests during development, for example `WEBEX_LITE_UI_TESTS=1 swift test --filter DemoUITests/threadReply`. For a release, run `WEBEX_LITE_UI_TESTS=1 swift test`.
+
+The demo tests launch a separate `--demo` process and require macOS Accessibility access for the terminal. The WebRTC test uses synthetic audio and video between local peers. [Live checks](TODOs.md) cover real devices and Webex accounts.
+
 [MIT](LICENSE) © 2026 Hannes Schneidermayer. Not affiliated with Cisco.

@@ -10,5 +10,6 @@ let package = Package(
         .target(name: "WebexCore", linkerSettings: [.linkedLibrary("sqlite3")]),
         .executableTarget(name: "WebexLite", dependencies: ["WebexCore"], resources: [.copy("AppIcon.icns")]),
         .testTarget(name: "WebexCoreTests", dependencies: ["WebexCore"]),
+        .testTarget(name: "WebexLiteTests", dependencies: ["WebexLite", "WebexCore"]),
     ]
 )
