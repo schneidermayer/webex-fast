@@ -62,14 +62,7 @@ private struct Header: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Button { panels.sheet = .account } label: {
-                HStack(spacing: 9) {
-                    Avatar(store.me)
-                    Text(store.me.displayName).fontWeight(.medium).lineLimit(1)
-                }
-            }
-            .help("Account & Connection")
-            .buttonStyle(.plain)
+            AvailabilityButton(store: store)
             Spacer(minLength: 4)
             IconButton("Back (⌘[)", "chevron.left", size: 25) { Task { await store.stepBack() } }
                 .disabled(!store.canGoBack)
@@ -101,7 +94,7 @@ private struct Header: View {
                 .overlay(Capsule().stroke(.primary.opacity(0.28)))
             }
             .buttonStyle(.plain)
-            IconButton("Refresh (⌘R)", "arrow.clockwise") { Task { await store.syncAll(user: store.me) } }
+            IconButton("Refresh (⌘R)", "arrow.clockwise") { Task { await store.syncAll() } }
         }
         .padding(.leading, 86)
         .padding(.trailing, 14)

@@ -88,7 +88,7 @@ struct WebexLiteApp: App {
                 }.keyboardShortcut("2")
                 Button("New Message…") { panels.sheet = .space(.direct) }.keyboardShortcut("n")
                 Button("Create Space…") { panels.sheet = .space(.group) }.keyboardShortcut("n", modifiers: [.command, .shift])
-                Button("Refresh") { Task { await store.syncAll(user: store.me) } }.keyboardShortcut("r")
+                Button("Refresh") { Task { await store.syncAll() } }.keyboardShortcut("r")
                 Button("Keyboard Shortcuts") { panels.sheet = .shortcuts }.keyboardShortcut("/")
             }
             CommandMenu("Call") {

@@ -14,6 +14,8 @@ Native Webex client for macOS 14+. Chat in threads, share files, make calls and 
 
 Use `⌘K` to switch spaces or search meetings and cached messages, `⌘F` to search a space and `⌘/` for more shortcuts. Closing the window keeps calls and messages active. Quit with `⌘Q`.
 
+Click your avatar to set availability. **Available now** resumes automatic updates based on Mac activity. **Keep green** continues while idle. **Away** pauses updates from this Mac. Webex can take about ten minutes to show you as away.
+
 ## Performance
 
 ![webex-lite vs Cisco Webex at idle. CPU 0.114% vs 0.326%, memory 101.0 vs 183.1 MiB, direct GPU time 0 ms each. Bundles 4.3 vs 620.4 MiB. Cached space load 0.083 ms median, 0.097 ms p95. Search 0.612 ms.](docs/images/performance.svg)

@@ -21,7 +21,10 @@ struct AccountSheet: View {
             HStack {
                 Avatar(store.me, size: 44)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(store.me.displayName).font(.title2.bold())
+                    HStack {
+                        Text(store.me.displayName).font(.title2.bold()).lineLimit(1)
+                        Text(store.me.status.accountLabel).foregroundStyle(.secondary).fixedSize()
+                    }
                     Text(store.me.email.isEmpty ? store.connectionStatus.rawValue : store.me.email)
                         .foregroundStyle(.secondary).textSelection(.enabled)
                 }
@@ -36,6 +39,7 @@ struct AccountSheet: View {
                     }
                 }
             }
+            PresenceSettings(store: store)
             Divider()
             Picker("Appearance", selection: $appearance) {
                 ForEach(["System", "Light", "Dark"], id: \.self) { Text($0) }
@@ -55,9 +59,7 @@ struct AccountSheet: View {
             }
             Divider()
             Text("Account & Connection").font(.headline)
-            Text("Use your organization’s sign-in in the browser. Your browser may already be signed in.")
-                .foregroundStyle(.secondary)
-            Text("Uses the same sign-in as the Webex app. Session tokens are saved in Keychain.")
+            Text("Sign in through your browser. Webex tokens are stored in Keychain.")
                 .foregroundStyle(.secondary)
             Button("Sign in with Webex") {
                 connecting = true
