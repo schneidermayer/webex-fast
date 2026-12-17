@@ -146,6 +146,13 @@ public struct Message: Identifiable, Hashable, Sendable {
         return files.count > 1 ? "\(files.count) files" : "File"
     }
 
+    /// Follows so closely that it can share the avatar and name of the previous message.
+    public func continues(_ previous: Message) -> Bool {
+        personId == previous.personId && parentId == previous.parentId && updated == nil
+            && (0..<300).contains(created.timeIntervalSince(previous.created))
+            && Calendar.current.isDate(created, inSameDayAs: previous.created)
+    }
+
     func quoting(as name: String) -> String {
         "> **\(name)**\n> " + quoteText.replacingOccurrences(of: "\n", with: "\n> ")
     }
@@ -179,6 +186,8 @@ public struct MessageThread: Identifiable {
     public let root: Message
     public let replies: [Message]
     public var id: String { root.id }
+    /// The message if it has no replies, which would separate it from the next one.
+    public var standalone: Message? { replies.isEmpty ? root : nil }
 
     public static func group(_ messages: [Message]) -> [Self] {
         let ids = Set(messages.map(\.id))

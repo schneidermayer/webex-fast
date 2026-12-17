@@ -8,6 +8,7 @@ struct Timeline: View {
     @State private var collapsed = Set<String>()
     @State private var deleting: Message?
     @State private var atBottom = true
+    @State private var resized = Date.distantPast
     @State private var anchor: String?
     private static let end = "end"
 
@@ -53,12 +54,15 @@ struct Timeline: View {
                         if index == 0 || !Calendar.current.isDate(threads[index - 1].root.created, inSameDayAs: thread.root.created) {
                             day(thread.root.created)
                         }
-                        row(thread.root, readers[thread.root.id])
+                        row(thread.root, readers[thread.root.id], after: index == 0 ? nil : threads[index - 1].standalone)
                         if !thread.replies.isEmpty { replies(thread, readers) }
                     }
                     Color.clear.frame(height: 1).id(Self.end)
                         .onAppear { atBottom = true }
-                        .onDisappear { atBottom = false }
+                        .onDisappear {
+                            // A growing composer covers the end for a moment, until the timeline follows.
+                            if resized.timeIntervalSinceNow < -0.2 { atBottom = false }
+                        }
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 14)
@@ -79,6 +83,15 @@ struct Timeline: View {
             // Reactions, previews and receipts arrive after the messages and make them taller.
             .onChange(of: store.details) { keepPosition(reader) }
             .onChange(of: readers) { keepPosition(reader) }
+            .background {
+                GeometryReader { area in
+                    Color.clear.onChange(of: area.size.height) {
+                        guard atBottom else { return }
+                        resized = .now
+                        keepPosition(reader)
+                    }
+                }
+            }
             .onChange(of: store.history == nil) { _, latest in
                 if latest && store.revealMessageId == nil { reader.scrollTo(Self.end, anchor: .bottom) }
             }
@@ -123,11 +136,13 @@ struct Timeline: View {
         .padding(.horizontal, 8)
     }
 
-    private func row(_ message: Message, _ readers: [Person]?) -> some View {
-        VStack(spacing: 0) {
+    /// Messages that a person sends in a row share one avatar and name.
+    private func row(_ message: Message, _ readers: [Person]?, after previous: Message?) -> some View {
+        let continued = previous.map(message.continues) == true && !store.pinned.contains(message.id)
+        return VStack(spacing: 0) {
             MessageRow(store: store, message: message, author: store.author(of: message),
                        reactions: store.details[message.id]?.reactions ?? [],
-                       writable: space.canPost(as: store.me), deleting: $deleting)
+                       writable: space.canPost(as: store.me), continued: continued, deleting: $deleting)
             if let readers { SeenBy(people: readers) }
         }
         .id(message.id)
@@ -138,7 +153,9 @@ struct Timeline: View {
         return VStack(alignment: .leading, spacing: 4) {
             if !hidden {
                 VStack(spacing: 0) {
-                    ForEach(thread.replies) { row($0, readers[$0.id]) }
+                    ForEach(Array(thread.replies.enumerated()), id: \.element.id) { index, reply in
+                        row(reply, readers[reply.id], after: index == 0 ? nil : thread.replies[index - 1])
+                    }
                 }
                 .padding(.leading, 10)
                 .overlay(alignment: .leading) { Capsule().fill(.secondary.opacity(0.7)).frame(width: 2) }
@@ -171,6 +188,7 @@ private struct MessageRow: View {
     let author: Person
     let reactions: [Reaction]
     let writable: Bool
+    let continued: Bool
     @Binding var deleting: Message?
     @State private var hovered = false
     @State private var picking = false
@@ -180,15 +198,25 @@ private struct MessageRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Avatar(author, size: 31)
+            if continued {
+                Text(message.created, style: .time).font(.system(size: 9))
+                    .foregroundStyle(hovered ? AnyShapeStyle(.secondary) : AnyShapeStyle(.clear))
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                    .frame(width: 31, height: 18)
+                    .accessibilityLabel("\(own ? "You" : author.displayName), \(message.created.formatted(date: .omitted, time: .shortened))")
+            } else {
+                Avatar(author, size: 31)
+            }
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 7) {
-                    Text(own ? "You" : author.displayName).lineLimit(1)
-                    Text(message.created, style: .time).font(.caption)
-                    if message.updated != nil { Text("Edited").font(.caption) }
-                    if pinned { Image(systemName: "pin.fill").font(.caption).foregroundStyle(.orange) }
+                if !continued {
+                    HStack(spacing: 7) {
+                        Text(own ? "You" : author.displayName).fontWeight(.semibold).foregroundStyle(.primary).lineLimit(1)
+                        Text(message.created, style: .time).font(.caption)
+                        if message.updated != nil { Text("Edited").font(.caption) }
+                        if pinned { Image(systemName: "pin.fill").font(.caption).foregroundStyle(.orange) }
+                    }
+                    .foregroundStyle(.secondary)
                 }
-                .foregroundStyle(.secondary)
                 if !message.text.isEmpty {
                     MessageText(text: message.displayText)
                         .font(.system(size: 14))
@@ -204,7 +232,8 @@ private struct MessageRow: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 9)
-        .padding(.vertical, 9)
+        .padding(.top, continued ? 2 : 9)
+        .padding(.bottom, 3)
         .contentShape(Rectangle())
         .background(store.revealMessageId == message.id ? Color.accentColor.opacity(0.23) : .primary.opacity(hovered ? 0.06 : 0),
                     in: RoundedRectangle(cornerRadius: 9))
@@ -225,6 +254,8 @@ private struct MessageRow: View {
                 .background(.regularMaterial, in: Capsule())
                 .shadow(color: .black.opacity(0.14), radius: 3)
                 .padding(.trailing, 6)
+                // Short rows are lower than the bar, and the next row would cover its end.
+                .offset(y: continued ? -16 : 0)
             }
         }
         .onHover { hovered = $0 }

@@ -505,6 +505,21 @@ struct WebexCoreTests {
         }
     }
 
+    @Test func messagesInARowShareAnAuthor() {
+        let noon = Calendar.current.startOfDay(for: .now).addingTimeInterval(43_200)
+        func message(_ person: String = "a", after seconds: Double, parent: String? = nil, edited: Date? = nil) -> Message {
+            Message(id: UUID().uuidString, roomId: "room", parentId: parent, personId: person, personName: person,
+                    personEmail: "", text: "Hi", created: noon.addingTimeInterval(seconds), updated: edited)
+        }
+        let first = message(after: 0)
+        #expect(message(after: 299).continues(first))
+        #expect(!message(after: 300).continues(first))
+        #expect(!message("b", after: 10).continues(first))
+        #expect(!message(after: 10, parent: "root").continues(first))
+        #expect(!message(after: 10, edited: noon).continues(first))
+        #expect(!message(after: -43_190).continues(message(after: -43_210)))
+    }
+
     @MainActor
     @Test func olderMessagesAndOrphanedReplies() async throws {
         let demo = DemoBackend()
