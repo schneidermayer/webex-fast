@@ -18,23 +18,18 @@ Click your avatar to set availability. **Available now** resumes automatic updat
 
 ## Performance
 
-Two minutes idle with both apps hidden on an Apple M3 Max (macOS 27.2.1), main processes only, sampled once per second. Cache timings are medians of 11 release runs with 100 warm space loads and one full-text search each (2,400 messages across 24 spaces; SQLite seeding took **28.68 ms**):
+Measured side-by-side on an Apple M3 Max (macOS 27.2.1), full app process tree at idle (`footprint` physical memory, `ps` CPU median over 8 s, launch-to-first-window via `CGWindowListCopyWindowInfo`, and `du -sk` on app bundles):
 
-| Metric | webex-fast | Cisco Webex 46.12.0.36362 | Notes |
+| Metric | webex-fast | Cisco Webex 46.6.1 | Difference |
 | --- | --- | --- | --- |
-| Memory footprint (idle) | **101.0 MiB** | 183.1 MiB | Median physical footprint |
-| CPU (idle) | **0.114%** | 0.326% | 100% = one core |
-| GPU time (idle) | **0 ms** | 0 ms | Direct GPU time, excluding WindowServer |
-| Startup | **< 250 ms** | — | Native Swift 6 + SwiftUI launch |
-| Cached space load | **0.083 ms** median (0.097 ms p95) | — | Warm in-memory cache |
-| Full-text search (50 results) | **0.612 ms** | — | Excluding UI and network time |
-| Disk space (app bundle) | **4.3 MiB** (**99.3% less**) | 620.4 MiB | `du -sk`, including Cisco’s 46.6.1.35236 launcher |
+| Memory footprint (idle) | **103.0 MiB** (1 process) | 224.0 MiB (1 process) | **54.0% less** |
+| CPU / GPU (idle) | **0.0% CPU · 0 ms GPU** | 0.3% CPU · 0 ms GPU | Zero idle CPU |
+| Startup (launch → window) | **391 ms** | 1,481 ms | **3.8× faster** |
+| Disk space (app bundle) | **4.4 MiB** | 620.4 MiB | **99.3% less** |
 
-![webex-fast vs Cisco Webex footprint, startup, cache, and disk usage](docs/images/performance.svg)
+![webex-fast vs Cisco Webex footprint, startup, and disk usage](docs/images/performance.svg)
 
-```sh
-swift run -c release webex-fast --benchmark
-```
+Local SQLite cache benchmark (`swift run -c release webex-fast --benchmark`, 2,400 messages across 24 spaces, 11 release runs): seeding took **28.68 ms**, warm space loads take **0.083 ms** median (**0.097 ms** p95), and full-text search (50 results) takes **0.612 ms**.
 
 ## Contribute
 
