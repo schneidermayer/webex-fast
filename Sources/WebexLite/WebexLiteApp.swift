@@ -46,6 +46,7 @@ struct WebexLiteApp: App {
                 .preferredColorScheme(appearance == "System" ? nil : appearance == "Dark" ? .dark : .light)
                 .frame(minWidth: 900, minHeight: 600)
                 .task {
+                    delegate.keepRunningAfterClose()
                     delegate.store = store
                     store.onUnread = delegate.notify
                     store.onRead = delegate.dismiss

@@ -25,6 +25,8 @@ Calls to people and spaces run natively: the app signals through the same Webex 
 
 Drafts, favorites, mute settings, pins, unread counts and call history stay on this Mac. Cached messages remain searchable offline. Enable notifications in the installed app’s Settings.
 
+Closing the window hides it. The app keeps receiving messages and calls until you quit with `⌘Q`.
+
 ## Contribute
 
 Pull requests from people and AI agents are welcome. Read [AGENTS.md](AGENTS.md) and test behavior changes. Benchmark the cache with `swift run -c release webex-lite --benchmark`.
