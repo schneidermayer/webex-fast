@@ -5,7 +5,6 @@ struct MainView: View {
     let store: AppStore
     @Bindable var panels: Panels
     @Environment(\.colorScheme) private var scheme
-    @AppStorage("compactSidebar") private var compact = false
 
     private var dark: Bool { scheme == .dark }
 
@@ -13,15 +12,15 @@ struct MainView: View {
         GeometryReader { geometry in
             let narrow = geometry.size.width < 1050
             VStack(spacing: 0) {
-                header
+                Header(store: store)
                 HStack(spacing: 6) {
-                    navigation(narrow: narrow)
+                    Sidebar(store: store, narrow: narrow)
                     if store.section == .messaging || store.section == .teams {
                         SpacesView(store: store)
                             .frame(width: narrow ? 255 : 296)
                             .background(panelBackground, in: RoundedRectangle(cornerRadius: 12))
                     }
-                    detail
+                    Detail(store: store)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(panelBackground)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -55,12 +54,17 @@ struct MainView: View {
         LinearGradient(colors: dark ? [Color(white: 0.146), Color(white: 0.093)] : [.white, Color(white: 0.995)],
                        startPoint: .top, endPoint: .bottom)
     }
+}
 
-    private var header: some View {
+private struct Header: View {
+    let store: AppStore
+    @Environment(Panels.self) private var panels
+
+    var body: some View {
         HStack(spacing: 8) {
             Button { panels.sheet = .account } label: {
                 HStack(spacing: 9) {
-                    Avatar(name: store.me.displayName, status: store.me.status, image: store.me.avatar)
+                    Avatar(store.me)
                     Text(store.me.displayName).fontWeight(.medium).lineLimit(1)
                 }
             }
@@ -103,8 +107,15 @@ struct MainView: View {
         .padding(.trailing, 14)
         .frame(height: 50)
     }
+}
 
-    private func navigation(narrow: Bool) -> some View {
+private struct Sidebar: View {
+    let store: AppStore
+    let narrow: Bool
+    @Environment(Panels.self) private var panels
+    @AppStorage("compactSidebar") private var compact = false
+
+    var body: some View {
         let collapsed = narrow || compact
         return VStack(spacing: 3) {
             ForEach(NavSection.allCases) { section in
@@ -126,6 +137,9 @@ struct MainView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 10)
         .frame(width: collapsed ? 58 : 176)
+        .onChange(of: store.unreadCount, initial: true) { _, count in
+            NSApp.dockTile.badgeLabel = count == 0 ? nil : String(count)
+        }
     }
 
     private func navButton(_ title: String, icon: String, collapsed: Bool, active: Bool = false,
@@ -156,8 +170,12 @@ struct MainView: View {
         .help(title)
         .accessibilityLabel(title)
     }
+}
 
-    private var detail: some View {
+private struct Detail: View {
+    let store: AppStore
+
+    var body: some View {
         VStack(spacing: 0) {
             if let error = store.errorBanner {
                 HStack {
@@ -204,7 +222,7 @@ struct MainView: View {
         case .contacts, .calling: DirectoryView(store: store)
         case .messaging, .teams:
             if let space = store.selectedSpace, store.section == .messaging || space.kind == .channel {
-                ChatView(store: store, space: space).id(space.id)
+                ChatView(store: store, space: space)
             } else {
                 ContentUnavailableView(store.section == .teams ? "Select a team space" : "Select a conversation",
                                        systemImage: store.section.icon)

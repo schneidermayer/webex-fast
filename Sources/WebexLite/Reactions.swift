@@ -70,6 +70,7 @@ struct SeenBy: View {
     private static let limit = 10
 
     var body: some View {
+        let names = people.map(\.displayName).formatted(.list(type: .and))
         HStack(spacing: 5) {
             Text("Seen by").font(.caption).foregroundStyle(.secondary)
             ForEach(people.prefix(Self.limit)) { person in
@@ -79,9 +80,9 @@ struct SeenBy: View {
                 Text("+\(people.count - Self.limit)").font(.caption.weight(.medium)).foregroundStyle(.secondary)
             }
         }
-        .help(people.map(\.displayName).formatted(.list(type: .and)))
+        .help(names)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Seen by \(people.map(\.displayName).formatted(.list(type: .and)))")
+        .accessibilityLabel("Seen by \(names)")
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.horizontal, 9).padding(.bottom, 4)
     }

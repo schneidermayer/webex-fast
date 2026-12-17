@@ -37,7 +37,7 @@ struct ChatView: View {
             tabs
             switch activity {
             case .messages:
-                Timeline(store: store, space: space)
+                Timeline(store: store, space: space).id(space.id)
                 Divider()
                 if space.canPost(as: store.me) {
                     Composer(store: store, space: space)
@@ -54,8 +54,14 @@ struct ChatView: View {
                 MeetingsView(store: store, space: space)
             }
         }
+        .onChange(of: space.id) {
+            activity = .messages
+            showPins = false
+            renaming = false
+            makingPrivate = false
+        }
         .onChange(of: store.revealMessageId) { _, id in if id != nil { activity = .messages } }
-        .task(id: space.isAnnouncementOnly) {
+        .task(id: space.isAnnouncementOnly ? space.id : nil) {
             if space.isAnnouncementOnly { await store.loadMembers(of: space.id) }
         }
         .alert("Rename space", isPresented: $renaming) {

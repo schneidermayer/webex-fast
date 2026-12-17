@@ -5,6 +5,7 @@ import WebexCore
 struct Composer: View {
     @Bindable var store: AppStore
     let space: Space
+    @Environment(\.undoManager) private var undo
     @FocusState private var focused: Bool
     @State private var choosingFile = false
     @State private var mentioning = false
@@ -102,7 +103,10 @@ struct Composer: View {
             store.attachments[space.id] = url
             return true
         }
-        .task {
+        .task(id: space.id) {
+            mentioning = false
+            choosingFile = false
+            undo?.removeAllActions() // ⌘Z must not bring back text from another space.
             await Task.yield()
             focused = true
         }
@@ -129,17 +133,21 @@ struct Composer: View {
             }
             IconButton("Mention someone", "at") { mentioning = true }
                 .popover(isPresented: $mentioning) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(space.members.filter { $0.id != store.me.id }) { person in
-                            Button(person.displayName) {
-                                let mention = store.mode == .live ? "<@personId:\(person.id)|\(person.displayName)>" : "@\(person.displayName)"
-                                insert("", mention + " ")
-                                mentioning = false
-                            }.buttonStyle(.plain)
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 8) {
+                            ForEach(space.members.filter { $0.id != store.me.id }) { person in
+                                Button(person.displayName) {
+                                    let mention = store.mode == .live ? "<@personId:\(person.id)|\(person.displayName)>" : "@\(person.displayName)"
+                                    insert("", mention + " ")
+                                    mentioning = false
+                                }.buttonStyle(.plain)
+                            }
+                            if space.members.count < 2 { Text("No other members").foregroundStyle(.secondary) }
                         }
-                        if space.members.count < 2 { Text("No other members").foregroundStyle(.secondary) }
+                        .padding()
                     }
-                    .padding()
+                    .frame(width: 240)
+                    .frame(maxHeight: 300)
                     .task { if store.mode == .live { await store.loadMembers(of: space.id) } }
                 }
             Spacer()

@@ -1,5 +1,6 @@
 import ImageIO
 import SwiftUI
+import WebexCore
 
 @MainActor
 final class ImageLoader {
@@ -7,7 +8,7 @@ final class ImageLoader {
     private let cache = NSCache<NSString, CGImage>()
     private var running: [String: Task<CGImage?, Never>] = [:]
 
-    private init() { cache.totalCostLimit = 96 << 20 }
+    private init() { cache.totalCostLimit = 48 << 20 }
 
     func cached(_ key: String) -> CGImage? { cache.object(forKey: key as NSString) }
 
@@ -35,12 +36,11 @@ final class ImageLoader {
     }
 
     // Photo addresses are public, so this session never carries a token.
-    private static let session = URLSession(configuration: .ephemeral)
+    private static let session = URLSession.uncached
 
     /// Webex offers each photo in fixed sizes, chosen by the end of its address.
-    static func photo(_ url: URL?, size: CGFloat) async -> Data? {
-        guard let url, url.scheme == "https" else { return nil }
-        let pixels = [80, 110, 192, 640].first { CGFloat($0) >= size } ?? 1600
+    static func photo(_ url: URL, pixels: Int) async -> Data? {
+        guard url.scheme == "https" else { return nil }
         let small = URL(string: url.absoluteString.replacing(/~\d+$/, with: "~\(pixels)"))
         for address in [small, url].compactMap({ $0 }) {
             if let (data, response) = try? await session.data(from: address),
@@ -51,29 +51,27 @@ final class ImageLoader {
 }
 
 struct RemoteImage: View {
-    let key: String?
+    let key: String
     let pixels: Int
     var fill = true
     let fetch: @MainActor () async -> Data?
     @State private var image: CGImage?
 
-    private var id: String? { key.map { "\($0)@\(pixels)" } }
+    private var id: String { "\(key)@\(pixels)" }
 
     var body: some View {
         Group {
-            if let image = id.flatMap(ImageLoader.shared.cached) ?? image {
+            if let image = ImageLoader.shared.cached(id) ?? image {
                 Image(decorative: image, scale: 2).resizable().aspectRatio(contentMode: fill ? .fill : .fit)
             } else {
                 Color.clear
             }
         }
         .task(id: id) {
-            image = nil
-            guard let id else { return }
-            for delay in [0, 3, 10, 30, 60, 120, 300] {
+            image = ImageLoader.shared.cached(id)
+            for delay in [0, 3, 10, 30, 60, 120, 300] where image == nil {
                 do { try await Task.sleep(for: .seconds(delay)) } catch { return }
                 image = await ImageLoader.shared.image(id, pixels: pixels, fetch: fetch)
-                if image != nil { return }
             }
         }
     }

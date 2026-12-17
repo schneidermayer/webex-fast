@@ -97,8 +97,9 @@ struct DirectoryView: View {
     }
 
     private func recentCall(_ call: RecentCall) -> some View {
-        HStack(spacing: 12) {
-            if let room = store.spaces.first(where: { $0.id == call.spaceId }) {
+        let room = store.spaces.first { $0.id == call.spaceId }
+        return HStack(spacing: 12) {
+            if let room {
                 SpaceAvatar(store: store, space: room)
             } else {
                 Avatar(name: call.title)
@@ -119,22 +120,24 @@ struct DirectoryView: View {
             if let meeting = store.meetings.first(where: { $0.id == call.meetingId && !$0.hasEnded(at: .now) }) {
                 Button("Rejoin") { Task { await store.joinMeeting(meeting, video: true) } }
                     .disabled(!store.canStartCall)
-            } else if let room = store.spaces.first(where: { $0.id == call.spaceId }) {
+            } else if let room {
                 CallButtons(store: store, space: room)
             }
         }
     }
 
     private func matches(_ text: String) -> Bool {
-        query.trimmed.isEmpty || text.localizedStandardContains(query.trimmed)
+        let term = query.trimmed
+        return term.isEmpty || text.localizedStandardContains(term)
     }
 
     private func contacts(excluding rooms: [Space]) -> [Person] {
         var seen = Set(rooms.flatMap(\.members).map(\.id) + [store.me.id])
-        let local = store.spaces.flatMap(\.members).filter { matches($0.displayName) || matches($0.email) }
-        return ((results ?? []) + local)
-            .filter { !$0.email.isEmpty && seen.insert($0.id).inserted }
-            .sorted { $0.displayName < $1.displayName }
+        let found = (results ?? []).filter { !$0.email.isEmpty && seen.insert($0.id).inserted }
+        let local = store.spaces.flatMap(\.members).filter {
+            !$0.email.isEmpty && seen.insert($0.id).inserted && (matches($0.displayName) || matches($0.email))
+        }
+        return (found + local).sorted { $0.displayName < $1.displayName }
     }
 }
 

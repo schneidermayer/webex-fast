@@ -63,6 +63,9 @@ struct Timeline: View {
                 .padding(.horizontal, 12)
                 .padding(.bottom, 14)
             }
+            .environment(\.openURL, OpenURLAction { url in
+                ["https", "http", "mailto"].contains(url.scheme) ? .systemAction : .discarded
+            })
             .overlay {
                 if threads.isEmpty && !store.loading.contains(space.id) {
                     ContentUnavailableView("Start the conversation", systemImage: "bubble.left.and.bubble.right")
@@ -122,7 +125,9 @@ struct Timeline: View {
 
     private func row(_ message: Message, _ readers: [Person]?) -> some View {
         VStack(spacing: 0) {
-            MessageRow(store: store, message: message, deleting: $deleting)
+            MessageRow(store: store, message: message, author: store.author(of: message),
+                       reactions: store.details[message.id]?.reactions ?? [],
+                       writable: space.canPost(as: store.me), deleting: $deleting)
             if let readers { SeenBy(people: readers) }
         }
         .id(message.id)
@@ -163,16 +168,17 @@ struct Timeline: View {
 private struct MessageRow: View {
     let store: AppStore
     let message: Message
+    let author: Person
+    let reactions: [Reaction]
+    let writable: Bool
     @Binding var deleting: Message?
     @State private var hovered = false
     @State private var picking = false
 
     private var own: Bool { message.personId == store.me.id }
     private var pinned: Bool { store.pinned.contains(message.id) }
-    private var writable: Bool { store.selectedSpace?.canPost(as: store.me) == true }
+
     var body: some View {
-        let author = store.author(of: message)
-        let reactions = store.details[message.id]?.reactions ?? []
         HStack(alignment: .top, spacing: 12) {
             Avatar(author, size: 31)
             VStack(alignment: .leading, spacing: 4) {
@@ -188,9 +194,6 @@ private struct MessageRow: View {
                         .font(.system(size: 14))
                         .lineSpacing(3)
                         .textSelection(.enabled)
-                        .environment(\.openURL, OpenURLAction { url in
-                            ["https", "http", "mailto"].contains(url.scheme) ? .systemAction : .discarded
-                        })
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 ForEach(Array(message.files.enumerated()), id: \.element) { index, url in

@@ -33,6 +33,11 @@ extension Color {
     static let webexBlue = Color(red: 0.03, green: 0.43, blue: 0.79)
 }
 
+private extension CGFloat {
+    /// Two of the sizes that Webex offers, so avatars of similar size share one image.
+    var avatarPixels: Int { self > 40 ? 192 : 80 }
+}
+
 struct Avatar: View {
     let name: String
     var status: PresenceStatus = .unknown
@@ -52,8 +57,12 @@ struct Avatar: View {
             .frame(width: size, height: size)
             .background(color, in: Circle())
             .overlay {
-                RemoteImage(key: image?.absoluteString, pixels: Int(size * 2)) { await ImageLoader.photo(image, size: size * 2) }
+                if let image {
+                    RemoteImage(key: image.absoluteString, pixels: size.avatarPixels) {
+                        await ImageLoader.photo(image, pixels: size.avatarPixels)
+                    }
                     .clipShape(Circle())
+                }
             }
             .overlay(alignment: .bottomTrailing) {
                 if status != .unknown {
@@ -87,7 +96,7 @@ struct SpaceAvatar: View {
         Avatar(name: store.title(of: space), status: peer?.status ?? .unknown, size: size, image: peer?.avatar)
             .overlay {
                 if let picture = store.pictures[space.id] {
-                    RemoteImage(key: picture.url.absoluteString, pixels: Int(size * 2)) { await store.image(picture) }
+                    RemoteImage(key: picture.url.absoluteString, pixels: size.avatarPixels) { await store.image(picture) }
                         .clipShape(Circle())
                 }
             }

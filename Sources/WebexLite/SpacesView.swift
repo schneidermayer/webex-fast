@@ -140,28 +140,27 @@ struct SpacesView: View {
     }
 
     private func row(_ space: Space) -> some View {
-        let peer = store.peer(of: space)
-        let status = peer?.status ?? .unknown
-        let team = space.teamId.flatMap { id in store.teams.first { $0.id == id }?.name }
+        SpaceRow(store: store, space: space, teams: teams)
+    }
+}
+
+private struct SpaceRow: View {
+    let store: AppStore
+    let space: Space
+    let teams: Bool
+
+    var body: some View {
         let muted = store.muted.contains(space.id)
         let unread = space.unreadCount > 0
         let favorite = store.favorites.contains(space.id)
-        return Button {
+        Button {
             Task { await store.selectSpace(space, inTeams: teams) }
         } label: {
             HStack(spacing: 10) {
                 SpaceAvatar(store: store, space: space)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(store.title(of: space)).lineLimit(1).font(.system(size: 14, weight: unread ? .bold : .regular))
-                    if let draft = store.drafts[space.id], !draft.trimmed.isEmpty {
-                        Text("Draft · \(draft)").foregroundStyle(.orange).font(.callout).lineLimit(1)
-                    } else if let team, !teams {
-                        Text(team).foregroundStyle(.secondary).font(.callout).lineLimit(1)
-                    } else if space.isPublic {
-                        Label("Public", systemImage: "globe").foregroundStyle(.secondary).font(.callout)
-                    } else if status != .unknown {
-                        Text(status.label).foregroundStyle(.secondary).font(.callout)
-                    }
+                    SpaceSubtitle(store: store, space: space, teams: teams)
                 }
                 Spacer(minLength: 2)
                 if muted { Image(systemName: "bell.slash").foregroundStyle(.secondary).font(.caption) }
@@ -181,5 +180,27 @@ struct SpacesView: View {
             Button(unread ? "Mark as Read" : "Mark as Unread") { store.markRead(space.id, unread: !unread) }
             Button(muted ? "Unmute" : "Mute") { store.mute(space.id) }
         }
+    }
+}
+
+/// Apart from the row, because the draft changes with every keystroke.
+private struct SpaceSubtitle: View {
+    let store: AppStore
+    let space: Space
+    let teams: Bool
+
+    var body: some View {
+        Group {
+            if let draft = store.drafts[space.id], !draft.trimmed.isEmpty {
+                Text("Draft · \(draft)").foregroundStyle(.orange).lineLimit(1)
+            } else if !teams, let team = store.teams.first(where: { $0.id == space.teamId }) {
+                Text(team.name).lineLimit(1)
+            } else if space.isPublic {
+                Label("Public", systemImage: "globe")
+            } else if let status = store.peer(of: space)?.status, status != .unknown {
+                Text(status.label)
+            }
+        }
+        .foregroundStyle(.secondary).font(.callout)
     }
 }

@@ -56,9 +56,6 @@ struct WebexLiteApp: App {
                     if !demo, store.mode == .demo, panels.sheet == nil { panels.sheet = .account }
                     delegate.openNotification()
                 }
-                .onChange(of: store.unreadCount, initial: true) { _, count in
-                    NSApp.dockTile.badgeLabel = count == 0 ? nil : String(count)
-                }
         }
         .defaultSize(width: 1160, height: 740)
         .windowStyle(.hiddenTitleBar)
@@ -73,7 +70,7 @@ struct WebexLiteApp: App {
             CommandMenu("Navigate") {
                 Button("Search") { panels.search() }.keyboardShortcut("k")
                 Button("Search in Space") { panels.search(in: store.selectedSpaceId) }
-                    .keyboardShortcut("f").disabled(store.selectedSpace == nil)
+                    .keyboardShortcut("f").disabled(store.selectedSpaceId == nil)
                 Button("Back") { Task { await store.stepBack() } }.keyboardShortcut("[").disabled(!store.canGoBack)
                 Button("Forward") { Task { await store.stepForward() } }.keyboardShortcut("]").disabled(!store.canGoForward)
                 Divider()

@@ -19,7 +19,7 @@ struct AccountSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Avatar(name: store.me.displayName, status: store.me.status, size: 44, image: store.me.avatar)
+                Avatar(store.me, size: 44)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(store.me.displayName).font(.title2.bold())
                     Text(store.me.email.isEmpty ? store.connectionStatus.rawValue : store.me.email)
