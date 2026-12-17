@@ -1,3 +1,5 @@
+<img src="docs/images/icon.png" width="96" align="right" alt="webex-lite icon">
+
 # webex-lite
 
 Native Webex client for macOS 14+ built with Swift 6, SwiftUI, SQLite and WebKit. No third-party packages.
@@ -5,6 +7,11 @@ Native Webex client for macOS 14+ built with Swift 6, SwiftUI, SQLite and WebKit
 - Message people, groups and teams. Join public spaces, manage members, reply in threads, quote, edit and share files.
 - Press `⌘K` to switch spaces or search meetings and cached messages. Use `⌘F` in a space and `⌘/` for shortcuts.
 - Start audio or video calls from a space. Schedule, edit or delete meetings and join by link or number.
+
+<p>
+  <a href="docs/images/messaging.png"><img src="docs/images/messaging.png" width="49%" alt="Messaging with a shared file, threaded replies and a reaction"></a>
+  <a href="docs/images/meetings.png"><img src="docs/images/meetings.png" width="49%" alt="Upcoming meetings with scheduling and join controls"></a>
+</p>
 
 ## Run
 
