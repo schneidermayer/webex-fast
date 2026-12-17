@@ -7,13 +7,13 @@ private final class FakeEngine: CallMediaEngine {
     var log: [String] = []
     var captureError: CallMediaError?
     var offerError: CallMediaError?
-    var captureDelay = Duration.zero
+    var captureGate: RequestGate?
     var needsOffer = false
     var relay: CallRelay?
 
     func capture(video: Bool, muted: Bool) async throws -> Bool {
         if let captureError { throw captureError }
-        if captureDelay > .zero { try await Task.sleep(for: captureDelay) }
+        await captureGate?.pause()
         log.append("capture")
         return video
     }
@@ -274,8 +274,7 @@ struct NativeCallTests {
         await setPeer("JOINED")
         await until("negotiates") { engine.log.last == "accept" }
         try media(.connected)
-        await until("connects") { store.activeCall?.phase == .connected }
-        try await Task.sleep(for: .milliseconds(50))
+        await until("connects") { store.activeCall?.phase == .connected && store.native?.negotiated == true }
     }
 
     private func request(_ suffix: String, _ method: String = "PUT") -> Bool {
@@ -349,11 +348,13 @@ struct NativeCallTests {
     }
 
     @Test func hangingUpWhileConnectingStillLeaves() async throws {
-        CallServer.change { $0.hangs = true }
+        let join = RequestGate()
+        CallServer.change { $0.join = join }
         let updates = try start(.person("elena@example.org"))
         defer { updates.cancel() }
-        await until("joins") { CallServer.requests.contains { $0.method == "POST" } }
+        await join.waitForRequest()
         store.endCall()
+        join.resume()
         #expect(store.activeCall == nil)
         await until("leaves") { request("/participant/me/leave") }
         #expect(!engine.log.contains("offer"))
@@ -438,8 +439,8 @@ struct NativeCallTests {
         #expect(rings == ["Elena", nil])
         #expect(store.recentCalls.isEmpty)
 
-        await sendUpdate { $0 = CallServer.locus(me: "IDLE", peer: "JOINED", alert: "FULL", creator: false) }
-        try await Task.sleep(for: .milliseconds(100))
+        let duplicate = CallServer.locus(me: "IDLE", peer: "JOINED", alert: "FULL", creator: false)
+        store.receive(.locus(Locus(duplicate)), from: client)
         #expect(store.incomingCall == nil)
 
         await sendUpdate { $0 = CallServer.locus(me: "IDLE", peer: "JOINED", alert: "FULL", creator: false, started: "later") }
@@ -482,23 +483,27 @@ struct NativeCallTests {
     }
 
     @Test func hangingUpDuringRegistrationRingsNobody() async throws {
-        CallServer.change { $0.slowRegistration = true }
+        let registration = RequestGate()
+        CallServer.change { $0.registration = registration }
         let updates = try start(.person("elena@example.org"))
         defer { updates.cancel() }
-        await until("captures") { engine.log.contains("capture") }
-        try await Task.sleep(for: .milliseconds(50))
+        await registration.waitForRequest()
+        #expect(engine.log.contains("capture"))
         store.endCall()
+        registration.resume()
         await store.leaveBeforeQuitting()
         #expect(!CallServer.requests.contains { $0.method == "POST" })
     }
 
     @Test func quittingWaitsForAPendingLeave() async throws {
-        CallServer.change { $0.hangs = true }
+        let join = RequestGate()
+        CallServer.change { $0.join = join }
         let updates = try start(.person("elena@example.org"))
         defer { updates.cancel() }
-        await until("joins") { request("/loci/call", "POST") }
+        await join.waitForRequest()
         store.endCall()
         #expect(store.needsToLeaveCall)
+        join.resume()
         await store.leaveBeforeQuitting()
         #expect(request("/participant/me/leave"))
         #expect(!store.needsToLeaveCall)
@@ -557,16 +562,19 @@ struct NativeCallTests {
         let updates = try start(.person("elena@example.org"))
         defer { updates.cancel() }
         try await connect()
-        CallServer.change { $0.answer = { _ in try await Task.sleep(for: .milliseconds(400)); return CallServer.sdp } }
+        let answer = RequestGate()
+        CallServer.change { $0.answer = answer }
         store.toggleScreenShare()
-        await until("offers") { engine.log.suffix(2) == ["share", "offer"] }
+        await answer.waitForRequest()
+        #expect(engine.log.suffix(2) == ["share", "offer"])
         store.toggleScreenShare()
         await until("stops") { engine.log.last == "unshare" }
         #expect(engine.log.filter { $0 == "accept" }.count == 1)
+        answer.resume()
 
         store.toggleScreenShare()
-        await until("takes the floor") { CallServer.requests.contains { $0.body.floor.disposition == "GRANTED" } }
-        try await Task.sleep(for: .milliseconds(100))
+        await until("takes the floor") { store.native?.sawOwnShare == true }
+        #expect(CallServer.requests.contains { $0.body.floor.disposition == "GRANTED" })
         #expect(store.activeCall?.isScreenSharing == true)
         await sendUpdate { locus in
             var share = locus.mediaShares.array[0]
@@ -608,9 +616,12 @@ struct NativeCallTests {
         #expect(store.incomingCall?.id != store.activeCall?.id)
         #expect(!request("/participant/decline"))
         engine.captureError = nil
-        engine.captureDelay = .milliseconds(300)
+        let capture = RequestGate()
+        engine.captureGate = capture
         try answer()
+        await capture.waitForRequest()
         store.endCall()
+        capture.resume()
         await until("declines") { request("/participant/decline") }
         #expect(store.recentCalls.map(\.direction) == [.declined])
     }

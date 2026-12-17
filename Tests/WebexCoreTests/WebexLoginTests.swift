@@ -54,14 +54,24 @@ struct WebexLoginTests {
         let restored = try #require(WebexSession.decode(try saved.stored))
         #expect(restored.id == saved.id)
         #expect(WebexSession.decode("manual-token") == nil)
+        let refresh = RequestGate()
         let tokens = SessionTokens(restored) { previous in
-            try await Task.sleep(for: .milliseconds(10))
+            await refresh.pause()
             return WebexSession(id: previous.id, access: UUID().uuidString, refresh: "rotated", expires: .distantFuture)
         }
         async let first = tokens.access()
-        async let second = tokens.access()
+        await refresh.waitForRequest()
+        let second = try await tokens.access(releasing: refresh)
         let results = try await [first, second, tokens.access()]
         #expect(Set(results).count == 1)
         #expect(results.first != saved.access)
+    }
+}
+
+private extension SessionTokens {
+    // Release the first refresh on this actor as the second caller checks for a pending task.
+    func access(releasing refresh: RequestGate) async throws -> String {
+        refresh.resume()
+        return try await access()
     }
 }

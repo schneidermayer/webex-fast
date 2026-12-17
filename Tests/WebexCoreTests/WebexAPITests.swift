@@ -168,10 +168,14 @@ private final class Fixture: URLProtocol {
 
 struct WebexAPITests {
     private static func client(scope: String = "", token: String = "test-token") -> WebexAPI {
+        WebexAPI(token: token, session: session(scope: scope))
+    }
+
+    private static func session(scope: String) -> URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [Fixture.self]
         config.httpAdditionalHeaders = ["Test-Scope": scope]
-        return WebexAPI(token: token, session: URLSession(configuration: config))
+        return URLSession(configuration: config)
     }
 
     private let api = client()
@@ -250,12 +254,18 @@ struct WebexAPITests {
 
         // A late rejection must preserve the new sign-in.
         let returning = try AppStore(directory: directory)
-        async let rejected = returning.connect(Self.client(scope: "rejected"), persistToken: false)
-        while returning.mode == .demo { await Task.yield() }
+        let rejection = RequestGate()
+        let stale = WebexAPI(token: api.token, cacheKey: api.cacheKey, session: Self.session(scope: "rejected")) {
+            await rejection.pause()
+            return "test-token"
+        }
+        async let rejected = returning.connect(stale, persistToken: false)
+        await rejection.waitForRequest()
         #expect(returning.drafts[room] == "Unsent")
-        async let accepted = returning.connect(Self.client(token: "new-token"), persistToken: false)
+        let accepted = await returning.connect(Self.client(token: "new-token"), persistToken: false)
+        rejection.resume()
         #expect(await !rejected)
-        #expect(await accepted)
+        #expect(accepted)
         #expect(returning.mode == .live)
         try? FileManager.default.removeItem(at: file)
         try data.write(to: file, atomically: true, encoding: .utf8)

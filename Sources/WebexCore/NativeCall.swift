@@ -60,13 +60,13 @@ final class NativeCall {
     private var joinedUnseen = false
     private(set) var isAnsweredElsewhere = false
     private var mediaReady = false
-    private var negotiated = false
+    private(set) var negotiated = false
     private var restarted = false
     private var choosingScreen = false
     private var sharing = false
     private var shares = 0
     private var holdsFloor = false
-    private var sawOwnShare = false
+    private(set) var sawOwnShare = false
     private var stopping: Task<Void, Never>?
     private var operations: Task<Void, Never>?
 

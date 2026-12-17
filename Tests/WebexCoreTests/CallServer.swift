@@ -18,16 +18,16 @@ final class CallServer: URLProtocol, @unchecked Sendable {
         var requests: [Request] = []
         var relayOverSocket = false
         var rejectsJoin = false
-        var hangs = false
+        var join: RequestGate?
         /// The join works, but its reply never arrives.
         var losesJoin = false
         var joinReply: JSON?
         var joined: JSON?
         var failingReads = 0
-        var slowRegistration = false
+        var registration: RequestGate?
         var otherCalls: [String: JSON] = [:]
         var revision = 10
-        var answer: @Sendable (String) async throws -> String = { _ in CallServer.sdp }
+        var answer: RequestGate?
     }
 
     static let host = "https://locus-k.wbx2.com/locus/api/v1"
@@ -133,7 +133,7 @@ final class CallServer: URLProtocol, @unchecked Sendable {
             return (200, ["serviceLinks": ["locus": .string(Self.host), "wdm": "https://wdm-k.wbx2.com/wdm/api/v1", "identity": "https://identity.webex.com",
                                            "conversation": "https://conv-k.wbx2.com/conversation/api/v1"]], [:])
         case (_, let path) where path.contains("/devices"):
-            if state.slowRegistration { try? await Task.sleep(for: .milliseconds(300)) }
+            await state.registration?.pause()
             return (200, ["url": .string(Self.device.absoluteString), "webSocketUrl": "wss://mercury-k.wbx2.com/v1", "userId": "me"], [:])
         case ("GET", let path) where path.hasSuffix("/conversations/r1"):
             return (200, ["url": .string(url.absoluteString), "participants": ["items": [["emailAddress": "me@example.org", "entryUUID": "me"]]]], [:])
@@ -146,7 +146,7 @@ final class CallServer: URLProtocol, @unchecked Sendable {
         case ("GET", let path) where path.hasSuffix("/loci"):
             return (200, ["loci": [state.locus], "locusUrls": []], [:])
         case ("POST", _):
-            if state.hangs { try? await Task.sleep(for: .milliseconds(300)) }
+            await state.join?.pause()
             if state.losesJoin {
                 Self.update {
                     $0.updateSelf(["devices": [["url": .string(Self.device.absoluteString), "correlationId": body.correlationId]]])
@@ -161,8 +161,8 @@ final class CallServer: URLProtocol, @unchecked Sendable {
             let roap = entry.local.roapMessage
             if roap.messageType == "TURN_DISCOVERY_REQUEST" { return (200, answer(relay), [:]) }
             guard ["OFFER", "OFFER_RESPONSE"].contains(roap.messageType.string) else { return (200, ["locus": state.locus], [:]) }
-            guard let sdp = try? await state.answer(roap.sdps.array.first?.string ?? "") else { return (500, .null, [:]) }
-            return (200, answer(["messageType": "ANSWER", "version": "2", "seq": roap.seq, "sdps": [.string(sdp)],
+            await state.answer?.pause()
+            return (200, answer(["messageType": "ANSWER", "version": "2", "seq": roap.seq, "sdps": [.string(Self.sdp)],
                                  "headers": ["noOkInTransaction"]]), [:])
         case ("PUT", let path) where path.hasSuffix("/mediashares/content"):
             let floor = body.floor

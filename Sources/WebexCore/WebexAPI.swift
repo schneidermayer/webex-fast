@@ -18,8 +18,8 @@ public final class WebexAPI: WebexBackend {
         self.init(token: token, cacheKey: token, session: session) { token }
     }
 
-    private init(token: String, cacheKey: String, session: URLSession,
-                 access: @escaping @Sendable () async throws -> String) {
+    init(token: String, cacheKey: String, session: URLSession,
+         access: @escaping @Sendable () async throws -> String) {
         self.token = token
         self.cacheKey = cacheKey
         self.session = session
