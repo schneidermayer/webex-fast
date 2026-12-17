@@ -20,6 +20,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
     }
 
+    func applicationDidResignActive(_ notification: Notification) { ringer.alert() }
+
     func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
         guard let store, store.needsToLeaveCall else { return .terminateNow }
         Task {

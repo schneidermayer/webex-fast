@@ -2,23 +2,31 @@ import AppKit
 import UserNotifications
 import WebexCore
 
-/// Draws attention to an incoming call while the app is in the background.
+/// Draws attention to an incoming call.
 @MainActor
 final class CallRinger {
     static let notification = "incoming-call"
     private var sound: Task<Void, Never>?
     private var attention: Int?
+    private var call: CallSession?
 
     func ring(_ call: CallSession?) {
         stop()
-        guard let call, !NSApp.isActive else { return }
-        attention = NSApp.requestUserAttention(.criticalRequest)
+        self.call = call
+        guard call != nil else { return }
         sound = Task {
             while !Task.isCancelled {
                 NSSound(named: "Submarine")?.play()
                 try? await Task.sleep(for: .seconds(2.5))
             }
         }
+        if !NSApp.isActive { alert() }
+    }
+
+    /// Reaches beyond the window, for an app in the background.
+    func alert() {
+        guard let call, attention == nil else { return }
+        attention = NSApp.requestUserAttention(.criticalRequest)
         guard AppDelegate.bundled, UserDefaults.standard.bool(forKey: "notifications") else { return }
         let content = UNMutableNotificationContent()
         content.title = call.ringingText
