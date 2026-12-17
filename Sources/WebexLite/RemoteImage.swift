@@ -53,7 +53,6 @@ final class ImageLoader {
 struct RemoteImage: View {
     let key: String
     let pixels: Int
-    var fill = true
     let fetch: @MainActor () async -> Data?
     @State private var image: CGImage?
 
@@ -62,7 +61,7 @@ struct RemoteImage: View {
     var body: some View {
         Group {
             if let image = ImageLoader.shared.cached(id) ?? image {
-                Image(decorative: image, scale: 2).resizable().aspectRatio(contentMode: fill ? .fill : .fit)
+                Image(decorative: image, scale: 2).resizable().scaledToFill()
             } else {
                 Color.clear
             }

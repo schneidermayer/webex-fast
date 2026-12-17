@@ -107,6 +107,17 @@ extension AppStore {
         editText = message?.text ?? ""
     }
 
+    public func attachmentInfo(_ url: URL) async -> SharedFile? {
+        if let info = fileInfo[url] { return info }
+        guard let info = await quietly({ try await $0.attachmentInfo(url) }) else { return nil }
+        fileInfo[url] = info
+        return info
+    }
+
+    public func previewData(_ url: URL) async -> Data? {
+        await quietly { try await $0.download(url).data }
+    }
+
     public func download(_ url: URL) async -> Download? {
         await perform { try await $0.download(url) }
     }

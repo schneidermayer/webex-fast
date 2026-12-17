@@ -261,6 +261,10 @@ public actor DemoBackend: WebexBackend {
         return Array(history[..<end].suffix(max))
     }
 
+    public func attachmentInfo(_ url: URL) -> SharedFile {
+        SharedFile(name: url.lastPathComponent, size: nil, preview: nil)
+    }
+
     public func download(_ url: URL) throws -> Download {
         if url == Self.agenda {
             let text = """

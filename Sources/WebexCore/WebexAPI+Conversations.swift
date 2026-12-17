@@ -65,7 +65,8 @@ extension WebexAPI {
             let key = try await key(file.encryptionKeyUrl.string ?? activity.encryptionKeyUrl.string)
             details.files.append(SharedFile(
                 name: file.displayName.string.flatMap { try? key?.decrypt($0) } ?? "Webex file",
-                size: file.fileSize.int, preview: key.flatMap { EncryptedImage(file.image, key: $0) }
+                size: file.fileSize.int, preview: key.flatMap { EncryptedImage(file.image, key: $0) },
+                mimeType: file.mimeType.string
             ))
         }
         for (type, own) in [("reactionSummary", false), ("reactionSelfSummary", true)] {

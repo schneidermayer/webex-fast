@@ -15,19 +15,31 @@ struct AttachmentView: View {
 
     @State private var downloading = false
     @State private var opened: URL?
+    @State private var info: SharedFile?
+    @State private var thumbnail: CGImage?
 
-    private var file: SharedFile? {
+    private struct PreviewRequest: Equatable {
+        let detail: SharedFile?
+        let offline: Bool
+    }
+
+    private var file: SharedFile? { info ?? detail }
+
+    private var detail: SharedFile? {
         let files = store.details[message.id]?.files ?? []
         return files.indices.contains(index) ? files[index] : nil
     }
 
     var body: some View {
         Group {
-            if let picture = file?.preview, picture.width > 0, picture.height > 0 {
-                preview(picture)
+            if let thumbnail {
+                preview(thumbnail)
             } else {
                 button
             }
+        }
+        .task(id: PreviewRequest(detail: detail, offline: store.connectionStatus == .offline)) {
+            await loadPreview()
         }
         .contextMenu {
             Button("Open", systemImage: "eye", action: open)
@@ -37,11 +49,36 @@ struct AttachmentView: View {
         .quickLookPreview($opened)
     }
 
-    private func preview(_ picture: EncryptedImage) -> some View {
-        let scale = min(1, 400 / CGFloat(picture.width), height / CGFloat(picture.height))
+    private func loadPreview() async {
+        let key = "attachment:\(store.me.id):\(url.absoluteString)"
+        let loader = ImageLoader.shared
+        if let cached = loader.cached(key) {
+            thumbnail = cached
+            return
+        }
+        guard store.connectionStatus != .offline else { return }
+        if let picture = detail?.preview,
+           let image = await loader.image(key, pixels: 800, fetch: { await store.image(picture) }) {
+            thumbnail = image
+            return
+        }
+        // Give message details a chance to supply the smaller encrypted thumbnail.
+        if detail == nil {
+            do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+        }
+        guard !Task.isCancelled else { return }
+        if detail == nil || detail?.name == "Webex file" {
+            info = await store.attachmentInfo(url)
+        }
+        guard !Task.isCancelled, file?.isImage == true || detail?.isImage == true else { return }
+        thumbnail = await loader.image(key, pixels: 800) { await store.previewData(url) }
+    }
+
+    private func preview(_ image: CGImage) -> some View {
+        let scale = min(1, 400 / CGFloat(image.width), height / CGFloat(image.height))
         return Button(action: open) {
-            RemoteImage(key: picture.url.absoluteString, pixels: 800, fill: false) { await store.image(picture) }
-                .frame(width: max(40, CGFloat(picture.width) * scale), height: max(30, CGFloat(picture.height) * scale))
+            Image(decorative: image, scale: 2).resizable().scaledToFit()
+                .frame(width: max(40, CGFloat(image.width) * scale), height: max(30, CGFloat(image.height) * scale))
                 .background(.primary.opacity(0.06))
                 .overlay { if downloading { ProgressView().controlSize(.small) } }
                 .clipShape(RoundedRectangle(cornerRadius: 9))

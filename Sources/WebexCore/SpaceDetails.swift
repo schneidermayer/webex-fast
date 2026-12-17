@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import UniformTypeIdentifiers
 
 public struct Reaction: Identifiable, Hashable, Sendable {
     /// A classic Webex name such as `thumbsup`, or an emoji.
@@ -92,6 +93,12 @@ public struct SharedFile: Hashable, Sendable {
     public let name: String
     public let size: Int?
     public let preview: EncryptedImage?
+    var mimeType: String?
+
+    public var isImage: Bool {
+        if let mimeType = mimeType?.lowercased(), mimeType != "application/octet-stream" { return mimeType.hasPrefix("image/") }
+        return UTType(filenameExtension: URL(filePath: name).pathExtension)?.conforms(to: .image) == true
+    }
 }
 
 public struct MessageDetails: Equatable, Sendable {

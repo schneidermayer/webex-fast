@@ -25,6 +25,19 @@ import Testing
         else { Issue.record("Expected a refresh"); return }
     }
 
+    @MainActor
+    @Test func imagesWithoutThumbnailsUseTheOriginal() async throws {
+        let store = try await demoStore()
+        let url = try #require(URL(string: "demo://files/Mobile%20layout.png"))
+        let file = try #require(await store.attachmentInfo(url))
+        #expect(file.preview == nil)
+        #expect(file.isImage)
+        let data = try #require(await store.previewData(url))
+        #expect(data.starts(with: [137, 80, 78, 71]))
+        #expect(await store.previewData(URL(fileURLWithPath: "/missing/preview.png")) == nil)
+        #expect(store.errorBanner == nil)
+    }
+
     @Test func imagesOpenOnlyWithTheirSecret() throws {
         let content = SymmetricKey(size: .bits256)
         let box = try AES.GCM.seal(Data("image".utf8), using: content, authenticating: Data("aad".utf8))

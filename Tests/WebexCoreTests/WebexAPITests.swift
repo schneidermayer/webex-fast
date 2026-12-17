@@ -87,9 +87,18 @@ private final class Fixture: URLProtocol {
                 """
         case ("POST", "/v1/messages") where request.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data; boundary=") == true:
             json = #"{"id":"sent","roomId":"r1","text":"Notes","files":["https://webexapis.com/v1/contents/test"]}"#
-        case ("GET", "/v1/contents/test"):
+        case ("HEAD", "/v1/contents/photo"):
+            headers["Content-Type"] = "image/png"
+            headers["Content-Length"] = "4096"
+            json = ""
+        case ("HEAD", "/v1/contents/screenshot"):
+            headers["Content-Type"] = "application/octet-stream"
+            headers["Content-Disposition"] = #"attachment; filename="Screen.PNG""#
+            json = ""
+        case ("HEAD", "/v1/contents/test"), ("GET", "/v1/contents/test"):
+            headers["Content-Type"] = "text/plain"
             headers["Content-Disposition"] = #"attachment; filename="Review.txt""#
-            json = "Example notes"
+            json = request.httpMethod == "HEAD" ? "" : "Example notes"
         case ("POST", "/v1/messages"):
             let body = try? JSONDecoder().decode([String: String].self, from: request.bodyData)
             if body == ["toPersonEmail": "elena@example.org", "markdown": "Ready?"] {
@@ -378,6 +387,22 @@ struct WebexAPITests {
         #expect(store.errorBanner?.contains("valid Webex join link") == true)
     }
 
+    @Test func attachmentInfoUsesHeadersWithoutDownloading() async throws {
+        let contents = try #require(URL(string: "https://webexapis.com/v1/contents/"))
+        let photo = try await api.attachmentInfo(contents.appending(path: "photo"))
+        #expect(photo.isImage)
+        #expect(photo.size == 4096)
+
+        let screenshot = try await api.attachmentInfo(contents.appending(path: "screenshot"))
+        #expect(screenshot.name == "Screen.PNG")
+        #expect(screenshot.isImage)
+        #expect(screenshot.size == nil)
+
+        let notes = try await api.attachmentInfo(contents.appending(path: "test"))
+        #expect(notes.name == "Review.txt")
+        #expect(!notes.isImage)
+    }
+
     @Test func attachmentTransferAndCache() async throws {
         let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
@@ -404,6 +429,7 @@ struct WebexAPITests {
         #expect(download.name == "Review.txt")
         #expect(download.data == Data("Example notes".utf8))
         let external = try #require(URL(string: "https://example.org/v1/contents/test"))
+        await #expect(throws: WebexError.self) { try await api.attachmentInfo(external) }
         await #expect(throws: WebexError.self) { try await api.download(external) }
     }
 

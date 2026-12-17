@@ -34,6 +34,7 @@ public final class AppStore {
     public internal(set) var editingMessage: Message?
     public var editText = ""
     public var attachments: [String: URL] = [:]
+    @ObservationIgnored var fileInfo: [URL: SharedFile] = [:]
     public internal(set) var sending = Set<String>()
     public internal(set) var loading = Set<String>()
     public internal(set) var canLoadEarlier = false
@@ -239,6 +240,7 @@ public final class AppStore {
         incomingCall = nil
         isCallMinimized = false
         attachments = [:]
+        fileInfo = [:]
         loading = []
         sending = []
         loaded = []

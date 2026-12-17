@@ -143,16 +143,28 @@ public final class WebexAPI: WebexBackend {
         return dto.model
     }
 
-    public func download(_ url: URL) async throws -> Download {
+    private func attachment(_ url: URL, method: String) async throws -> (SharedFile, Data) {
         guard url.scheme == "https", url.host == Self.baseURL.host, url.port == nil,
               url.path.hasPrefix("/v1/contents/") else {
             throw WebexError.invalidInput("Invalid Webex attachment address.")
         }
-        let (data, http) = try await send(URLRequest(url: url))
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        let (data, http) = try await send(request)
         let name = http.suggestedFilename ?? "Attachment"
         // Foundation reads raw UTF-8 file names as Latin-1.
         let repaired = name.data(using: .isoLatin1).flatMap { String(data: $0, encoding: .utf8) }
-        return Download(name: repaired ?? name, data: data)
+        let size = http.value(forHTTPHeaderField: "Content-Length").flatMap(Int.init)
+        return (SharedFile(name: repaired ?? name, size: size, preview: nil, mimeType: http.mimeType), data)
+    }
+
+    public func attachmentInfo(_ url: URL) async throws -> SharedFile {
+        try await attachment(url, method: "HEAD").0
+    }
+
+    public func download(_ url: URL) async throws -> Download {
+        let (file, data) = try await attachment(url, method: "GET")
+        return Download(name: file.name, data: data)
     }
 
     public func editMessage(id: String, roomId: String, text: String) async throws -> Message {

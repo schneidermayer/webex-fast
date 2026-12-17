@@ -24,6 +24,7 @@ public protocol WebexBackend: Sendable {
     func message(id: String, roomId: String) async throws -> Message
     func listMessages(roomId: String, before: String?, max: Int) async throws -> [Message]
     func sendMessage(to recipient: Recipient, text: String, parentId: String?, file: URL?) async throws -> Message
+    func attachmentInfo(_ url: URL) async throws -> SharedFile
     func download(_ url: URL) async throws -> Download
     /// Decrypting the title takes an extra request.
     func info(roomId: String, withTitle: Bool) async throws -> SpaceInfo
