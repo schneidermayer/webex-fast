@@ -3,6 +3,7 @@ import Foundation
 struct MercuryClient: Sendable {
     let services: WebexServices
     let session: URLSession
+    let calls: LocusClient
 
     func run(onEvent: @Sendable (WebexEvent) -> Void) async throws {
         let device = try await services.device()
@@ -64,9 +65,11 @@ struct MercuryClient: Sendable {
                 connected = true
                 await keys?.socket(connected: true)
                 onEvent(.connection(.connected))
+                await calls.receive(.connected)
             }
             // Never wait for a key here: its reply arrives on this same socket.
             if let messages = frame.encryptionMessages { await keys?.receive(messages) }
+            if let signal = frame.signal { await calls.receive(signal) }
             if let event = frame.event { onEvent(event) }
         }
     }
@@ -80,6 +83,7 @@ struct MercuryClient: Sendable {
             let eventType: String?
             let activity: Activity?
             let encryption: JSON?
+            let locusUrl, locus, stateElementsMessage, message, correlationId: JSON?
         }
 
         struct Activity: Decodable {

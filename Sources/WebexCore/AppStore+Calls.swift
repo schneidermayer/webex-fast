@@ -13,8 +13,7 @@ extension AppStore {
         meetings.sort { $0.start < $1.start }
         cache.saveMeetings(meetings)
         if joinImmediately, let call = await perform({ try await $0.joinMeeting(meeting, video: true) }) {
-            activeCall = call
-            isCallMinimized = false
+            open(call)
         }
         return true
     }
@@ -46,8 +45,7 @@ extension AppStore {
 
     public func joinLink(_ url: URL) {
         guard url.isWebexMeeting, canStartCall else { return }
-        activeCall = CallSession(title: "Webex meeting", kind: .meeting, webLink: url, isVideoOn: true)
-        isCallMinimized = false
+        open(CallSession(title: "Webex meeting", kind: .meeting, transport: .web(url), isVideoOn: true))
     }
 
     public func joinMeeting(_ meeting: Meeting, video: Bool) async {
@@ -65,28 +63,29 @@ extension AppStore {
         startingCall = true
         defer { if session === cache { startingCall = false } }
         guard let call = await perform(action) else { return }
-        activeCall = call
-        isCallMinimized = false
+        open(call)
     }
 
     public func acceptIncomingCall(video: Bool) {
-        guard activeCall == nil, !startingCall, var call = incomingCall else { return }
+        guard isFree, !startingCall, var call = incomingCall else { return }
         call.isVideoOn = video
         call.kind = video ? .video : .audio
         call.incoming = true
         call.startedAt = .now
+        if call.connectedAt != nil { call.connectedAt = .now }
         incomingCall = nil
-        activeCall = call
-        isCallMinimized = false
+        open(call)
     }
 
     public func declineIncomingCall() {
-        if let incomingCall { record(incomingCall, declined: true) }
+        guard let call = incomingCall else { return }
+        record(call, as: .declined)
+        decline(call)
         incomingCall = nil
     }
 
-    private func record(_ call: CallSession, declined: Bool = false) {
-        let recent = RecentCall(call, declined: declined)
+    func record(_ call: CallSession, as outcome: RecentCall.Direction? = nil) {
+        let recent = RecentCall(call, as: outcome)
         recentCalls.insert(recent, at: 0)
         cache.record(recent)
     }
@@ -98,14 +97,17 @@ extension AppStore {
 
     public func toggleMute() {
         activeCall?.isMuted.toggle()
+        native?.syncMute()
     }
 
     public func toggleVideo() {
         activeCall?.isVideoOn.toggle()
+        native?.syncVideo()
     }
 
     public func toggleScreenShare() {
-        activeCall?.isScreenSharing.toggle()
+        guard activeCall?.phase.isOver != true else { return }
+        if let native { native.toggleShare() } else { activeCall?.isScreenSharing.toggle() }
     }
 
     public func toggleHandRaise() {
@@ -113,7 +115,8 @@ extension AppStore {
     }
 
     public func endCall() {
-        if let activeCall { record(activeCall) }
+        if let activeCall, !activeCall.phase.isOver { record(activeCall) }
+        releaseCall()
         activeCall = nil
         isCallMinimized = false
     }

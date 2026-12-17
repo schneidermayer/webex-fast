@@ -172,7 +172,7 @@ struct MainView: View {
             if let incoming = store.incomingCall {
                 HStack {
                     Avatar(name: incoming.title)
-                    Text("\(incoming.title) is calling").fontWeight(.semibold)
+                    Text(incoming.ringingText).fontWeight(.semibold)
                     Spacer()
                     Button("Decline", role: .destructive) { store.declineIncomingCall() }
                     IconButton("Answer with audio", "phone.fill", tint: .webexGreen) { store.acceptIncomingCall(video: false) }

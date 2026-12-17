@@ -266,7 +266,7 @@ public enum CallKind: String, Sendable, Codable {
 
 public struct RecentCall: Identifiable, Codable, Sendable {
     public enum Direction: String, Codable, Sendable {
-        case incoming, outgoing, declined
+        case incoming, outgoing, declined, missed
     }
 
     public let id: String
@@ -278,15 +278,15 @@ public struct RecentCall: Identifiable, Codable, Sendable {
     public let direction: Direction
     public let duration: TimeInterval
 
-    init(_ call: CallSession, declined: Bool) {
+    init(_ call: CallSession, as outcome: Direction?) {
         id = call.id
         title = call.title
         kind = call.kind
         spaceId = call.spaceId
         meetingId = call.meetingId
         date = call.startedAt
-        direction = declined ? .declined : call.incoming ? .incoming : .outgoing
-        duration = declined ? 0 : max(0, -call.startedAt.timeIntervalSinceNow)
+        direction = outcome ?? (call.incoming ? .incoming : .outgoing)
+        duration = outcome == nil ? max(0, -(call.connectedAt ?? .now).timeIntervalSinceNow) : 0
     }
 }
 
@@ -318,15 +318,54 @@ public struct CallParticipant: Identifiable, Hashable, Sendable, Codable {
     }
 }
 
+public enum CallTransport: Equatable, Sendable {
+    case demo
+    /// Signalling in the app, media in a local page.
+    case native(CallTarget)
+    /// Webex’s own meeting page.
+    case web(URL)
+}
+
+public enum CallPhase: Equatable, Sendable {
+    case connecting, calling, ringing, lobby, connected, reconnecting
+    case ended(String)
+    case failed(String)
+
+    public var isOver: Bool {
+        switch self {
+        case .ended, .failed: true
+        default: false
+        }
+    }
+
+    public var label: String {
+        switch self {
+        case .connecting: "Connecting…"
+        case .calling: "Calling…"
+        case .ringing: "Ringing…"
+        case .lobby: "Waiting in the lobby…"
+        case .connected: "Connected"
+        case .reconnecting: "Reconnecting…"
+        case .ended(let reason), .failed(let reason): reason
+        }
+    }
+}
+
 public struct CallSession: Identifiable, Equatable, Sendable {
     public let id: String
     public var title: String
     public var spaceId: String?
     public var meetingId: String?
     public var kind: CallKind
-    public var webLink: URL?
+    public var transport: CallTransport
+    public var phase: CallPhase
     public var startedAt: Date
+    public var connectedAt: Date?
     public var incoming = false
+    public var caller: String?
+    var isDirect = false
+    /// A problem worth showing that doesn’t end the call.
+    public var notice: String?
     public var participants: [CallParticipant]
     private var selfIndex: Int? { participants.firstIndex(where: \.isSelf) }
     public var isMuted: Bool {
@@ -346,7 +385,7 @@ public struct CallSession: Identifiable, Equatable, Sendable {
         spaceId: String? = nil,
         meetingId: String? = nil,
         kind: CallKind,
-        webLink: URL? = nil,
+        transport: CallTransport = .demo,
         startedAt: Date = .now,
         participants: [CallParticipant] = [],
         isMuted: Bool = false,
@@ -359,8 +398,14 @@ public struct CallSession: Identifiable, Equatable, Sendable {
         self.spaceId = spaceId
         self.meetingId = meetingId
         self.kind = kind
-        self.webLink = webLink
+        self.transport = transport
         self.startedAt = startedAt
+        if case .native = transport {
+            phase = .connecting
+        } else {
+            phase = .connected
+            connectedAt = startedAt
+        }
         self.participants = participants
         self.isMuted = isMuted
         self.isVideoOn = isVideoOn

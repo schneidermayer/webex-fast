@@ -90,9 +90,7 @@ private final class Fixture: URLProtocol {
         case ("POST", "/v1/meetings"):
             let body = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]
             let guests = body?["invitees"] as? [[String: String]]
-            if body?["adhoc"] as? Bool == true, body?["roomId"] as? String == "r1", body?["start"] == nil {
-                json = #"{"id":"adhoc","roomId":"r1","webLink":"https://demo.webex.com/meet/room"}"#
-            } else if guests == [["email": "elena@example.org"]], body?["end"] as? String == "2026-12-14T10:30:00Z" {
+            if guests == [["email": "elena@example.org"]], body?["end"] as? String == "2026-12-14T10:30:00Z" {
                 json = #"{"id":"invite","title":"Review","start":"2026-12-14T10:00:00Z","end":"2026-12-14T10:30:00Z"}"#
             } else if body?["roomId"] as? String == "r2", body?["adhoc"] == nil, guests == nil {
                 json = #"{"id":"space","title":"Space meeting","roomId":"r2"}"#
@@ -316,7 +314,11 @@ struct WebexAPITests {
         #expect(call.kind == .audio)
         #expect(call.spaceId == room.id)
         #expect(call.meetingId == nil)
-        #expect(call.webLink?.absoluteString == "https://demo.webex.com/meet/room")
+        #expect(call.transport == .native(.person("elena@example.org")))
+        #expect(call.phase == .connecting)
+        #expect(call.connectedAt == nil)
+        let group = try await api.startCall(space: Space(id: "r2", title: "Group", kind: .group), video: true)
+        #expect(group.transport == .native(.space("r2")))
         let start = try Date("2026-12-14T10:00:00Z", strategy: .iso8601)
         let plan = MeetingPlan(title: "Review", start: start, durationMinutes: 30, invitees: ["elena@example.org"])
         let meeting = try await api.createMeeting(plan)
@@ -324,6 +326,11 @@ struct WebexAPITests {
         #expect(meeting.end == plan.end)
         let host = try await api.joinMeeting(meeting, video: true)
         #expect(host.webLink?.path == "/start")
+        var direct = meeting
+        direct.sipAddress = "1234@example.webex.com"
+        let native = try await api.joinMeeting(direct, video: true)
+        #expect(native.webLink == nil)
+        #expect(native.meetingPage?.path == "/start")
         var changes = meeting
         changes.title = "New title"
         let updated = try await api.updateMeeting(changes)

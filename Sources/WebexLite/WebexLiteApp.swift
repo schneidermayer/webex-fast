@@ -49,6 +49,7 @@ struct WebexLiteApp: App {
                     delegate.store = store
                     store.onUnread = delegate.notify
                     store.onRead = delegate.dismiss
+                    store.onRing = delegate.ringer.ring
                     let demo = CommandLine.arguments.contains("--demo")
                     await store.bootstrap(forceDemo: demo)
                     if !demo, store.mode == .demo, panels.sheet == nil { panels.sheet = .account }
@@ -94,7 +95,7 @@ struct WebexLiteApp: App {
             CommandMenu("Call") {
                 if let call = store.activeCall {
                     DeviceButtons(store: store, call: call, menu: true).environment(media)
-                    if call.webLink == nil {
+                    if call.transport == .demo {
                         Button(call.isHandRaised ? "Lower Hand" : "Raise Hand") { store.toggleHandRaise() }
                             .keyboardShortcut("r", modifiers: [.command, .shift])
                     }
