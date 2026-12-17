@@ -12,7 +12,6 @@ struct AccountSheet: View {
     @AppStorage("notifications") private var notifications = false
     @AppStorage("readReceipts") private var receipts = false
     @State private var requesting = false
-    @Environment(\.webAuthenticationSession) private var browser
     @State private var token = ""
     @State private var connecting = false
 
@@ -59,7 +58,7 @@ struct AccountSheet: View {
             }
             Divider()
             Text("Account & Connection").font(.headline)
-            Text("Sign in through your browser. Webex tokens are stored in Keychain.")
+            Text("Sign in with your Webex account. Tokens are stored in Keychain.")
                 .foregroundStyle(.secondary)
             Button("Sign in with Webex") {
                 connecting = true
@@ -96,8 +95,7 @@ struct AccountSheet: View {
         store.errorBanner = nil
         do {
             let login = try await WebexLogin.begin()
-            let callback = try await browser.authenticate(using: login.authorizationURL,
-                                                          callbackURLScheme: WebexLogin.scheme)
+            let callback = try await LoginBrowser.authenticate(using: login.authorizationURL)
             if try await store.signIn(login, code: login.code(from: callback)) { dismiss() }
         } catch ASWebAuthenticationSessionError.canceledLogin {
             return
