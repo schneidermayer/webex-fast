@@ -30,4 +30,8 @@ Click your avatar to set availability. **Available now** resumes automatic updat
 swift run -c release webex-lite --benchmark
 ```
 
+## Contribute
+
+AI-assisted pull requests and contributions from AI agents are welcome. Read [AGENTS.md](AGENTS.md), keep each PR focused and tell us what changed and how you tested it.
+
 [MIT](LICENSE) © 2026 Hannes Schneidermayer. Not affiliated with Cisco.
