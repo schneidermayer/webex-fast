@@ -8,6 +8,7 @@ public struct WebexLogin: Sendable {
     private static let secret = "3139c95731c7718f110fcca3609d6f688b66f1d38da362b639d6fb2e83b67753"
     private static let deviceID = "6df58e7269db64bdc4c9297ccd7257f6ad7bc0d0bbd1ff827edcb3eddf0441e3"
     private static let helper = "https://oauth-helper-k.wbx2.com/helperservice/v1/actions/"
+    // Fewer scopes can allow sign-in but cause 403s on later requests.
     private static let scopes = "Identity:Config Identity:Organization Identity:SCIM bc-sp-standard:user cloudMeetings:cmr identity:things_read identity:things_rw identity:tokens_rw meeting:login meeting:recordings_read meeting:schedules_read spark:all spark:calendar_read spark:calls_read spark:calls_write spark:e2ei spark:hotdesking_sessions_read spark:hotdesking_sessions_write webex-squared:draft_create webex-squared:get_meeting webex-squared:reminder webexsquare:create_locus webexsquare:get_conversation"
     let slotState: String
     let state: String
@@ -35,6 +36,7 @@ public struct WebexLogin: Sendable {
 
     public var authorizationURL: URL {
         let challenge = Data(SHA256.hash(data: Data(verifier.utf8))).base64URL
+        // The global broker can block cross-region redirects. Other regions need broker discovery.
         var url = URLComponents(string: "https://idbroker-eu.webex.com/idb/oauth2/v1/authorize")!
         url.queryItems = [
             URLQueryItem(name: "cisKeepMeSignedInOption", value: "1"),

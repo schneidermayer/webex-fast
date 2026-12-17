@@ -38,7 +38,6 @@ public protocol CallMediaEngine: AnyObject {
     func close()
 }
 
-/// One call from invitation to hang-up.
 @MainActor
 final class NativeCall {
     private let target: CallTarget
@@ -83,7 +82,6 @@ final class NativeCall {
 
     private var invitation: URL? { if case .incoming(let url) = target { url } else { nil } }
 
-    /// An incoming call that the caller still waits for.
     var isUnanswered: Bool { invitation != nil && leg == nil && !joining }
 
     func owns(_ call: URL) -> Bool { call == leg?.call ?? invitation }
@@ -101,7 +99,7 @@ final class NativeCall {
 
     private func connect(_ engine: any CallMediaEngine) async throws {
         let video = session()?.isVideoOn ?? false
-        // The microphone comes first: nobody should be rung by a call that can’t carry a voice.
+        // Check the microphone before ringing anyone.
         let camera = try await engine.capture(video: video, muted: session()?.isMuted ?? false)
         if video, !camera { update { $0.isVideoOn = false; $0.notice = CallMediaError.camera.errorDescription } }
         guard !over else { return }
@@ -189,7 +187,6 @@ final class NativeCall {
 
     // MARK: Negotiation
 
-    /// Sends the mute state, with a negotiation message if there is one.
     @discardableResult
     private func send(_ message: RoapMessage? = nil) async throws -> RoapMessage? {
         guard var current = leg else { throw URLError(.cancelled) }
@@ -248,7 +245,6 @@ final class NativeCall {
         }
     }
 
-    /// Runs media changes one after another.
     private func enqueue(_ operation: @escaping () async -> Void) {
         let previous = operations
         operations = Task {
@@ -461,7 +457,7 @@ final class NativeCall {
     private func fail(_ error: Error) {
         guard !over else { return }
         var page: URL?
-        // The meeting page needs a microphone too, but it may get along with everything else.
+        // The web fallback also needs a microphone.
         let silent = [.microphoneDenied, .microphoneMissing].contains(error as? CallMediaError)
         if case .meeting(_, let link) = target, !silent { page = link }
         end(.failed(error.localizedDescription), page: page)

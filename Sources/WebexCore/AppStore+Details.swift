@@ -25,7 +25,7 @@ extension AppStore {
         space.kind == .channel && teams.first { $0.id == space.teamId }?.name == space.title ? "General" : space.title
     }
 
-    /// People whose last read message is this one.
+    /// Groups readers by the last message they read.
     public func readers(of messages: [Message]) -> [String: [Person]] {
         guard let room = messages.first?.roomId, let seen = seen[room] else { return [:] }
         let messages = messages.sorted { $0.created < $1.created }
@@ -83,7 +83,6 @@ extension AppStore {
         await resolve((seen[roomId] ?? [:]).sorted { $0.value > $1.value }.prefix(60).map(\.key))
     }
 
-    /// The chat is visible again, for example after switching back from another app.
     public func resumeReading(_ roomId: String) async {
         viewingMessages = true
         markRead(roomId)
@@ -109,13 +108,13 @@ extension AppStore {
         if seen[roomId] != read { seen[roomId] = read }
         if pictures[roomId] != info.picture { pictures[roomId] = info.picture }
         remember(info.people.filter { $0.id != me.id && people[$0.id] == nil })
-        // Only the public API knows moderators and membership ids, so loaded members must come from there.
+        // Only the public API includes moderators and membership IDs.
         let joined = Set(space.members.map(\.id)) != Set(info.people.map(\.id))
         let reload = joined && loadedMembers.contains(roomId)
         if joined && !reload { space.members = info.people }
         if untitled, let title = info.title, !title.isEmpty { space.title = title }
         upsertSpace(space)
-        // Read elsewhere, for example on the phone.
+        // Honor reads on other devices.
         if let read = info.seen[me.id], !space.lastActivity.isAfter(read), !keptUnread.contains(roomId) { markRead(roomId) }
         if reload {
             loadedMembers.remove(roomId)
@@ -139,7 +138,7 @@ extension AppStore {
                 try await $0.details(roomId: roomId, from: first.created)
             }), !Task.isCancelled else { return }
             merge(found)
-            // Webex needs up to about 20 seconds to count a new reaction.
+            // Retry while Webex catches up with local reactions.
             guard !reacted.isEmpty else { return }
             do { try await Task.sleep(for: .seconds(10)) } catch { return }
             refreshDetails()

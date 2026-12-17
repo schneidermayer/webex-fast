@@ -2,7 +2,6 @@ import AppKit
 import UserNotifications
 import WebexCore
 
-/// Draws attention to an incoming call.
 @MainActor
 final class CallRinger {
     static let notification = "incoming-call"
@@ -23,7 +22,6 @@ final class CallRinger {
         if !NSApp.isActive { alert() }
     }
 
-    /// Reaches beyond the window, for an app in the background.
     func alert() {
         guard let call, attention == nil else { return }
         attention = NSApp.requestUserAttention(.criticalRequest)

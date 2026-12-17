@@ -31,7 +31,6 @@ extension AppStore {
         }
     }
 
-    /// Connects the media page to the call that it was opened for.
     public func attach(_ engine: any CallMediaEngine, to id: String) {
         if activeCall?.id == id { native?.start(engine) }
     }
@@ -54,7 +53,7 @@ extension AppStore {
             return
         }
         if case .failed = phase, ended.isUnanswered, let url = call.address {
-            // Ring again: the problem may be solved before the caller gives up.
+            // Allow another attempt while the caller waits.
             hold(call, at: url)
         } else if !ended.isAnsweredElsewhere {
             record(call, as: ended.isUnanswered ? .missed : nil)
@@ -70,7 +69,6 @@ extension AppStore {
         }
     }
 
-    /// Switches a meeting to Webex’s own page.
     public func useMeetingPage() {
         guard var call = activeCall, let page = call.meetingPage else { return }
         releaseCall()
@@ -100,7 +98,6 @@ extension AppStore {
         }
     }
 
-    /// Tells the other side that the call is over before the app quits.
     public func leaveBeforeQuitting() async {
         releaseCall()
         for farewell in farewells.values { await farewell.value }
@@ -167,7 +164,6 @@ extension AppStore {
         record(call, as: .missed)
     }
 
-    /// Offers the calls that still wait, once there is room for one.
     func ringWaitingCalls() {
         guard canStartCall, let client = live?.calls else { return }
         for url in waitingCalls.keys { Task { await client.refresh(url) } }

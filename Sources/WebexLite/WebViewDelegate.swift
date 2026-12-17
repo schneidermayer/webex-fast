@@ -2,7 +2,7 @@ import AppKit
 import WebexCore
 import WebKit
 
-/// Grants the camera, microphone and screen to our own page and to Webex, and to nobody else.
+/// Restricts media capture to the local call page and Webex.
 class MediaPermissionDelegate: NSObject, WKUIDelegate {
     static let localHost = "call.webex-lite.invalid"
 
@@ -40,7 +40,6 @@ class MediaPermissionDelegate: NSObject, WKUIDelegate {
     }
 }
 
-/// What Webex’s meeting page expects from a browser: dialogs, pop-ups and file pickers.
 final class BrowserDelegate: MediaPermissionDelegate, WKNavigationDelegate, NSWindowDelegate {
     private var popups: [WKWebView: NSWindow] = [:]
     var onClose: () -> Void = {}

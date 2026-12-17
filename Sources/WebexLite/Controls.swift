@@ -85,7 +85,6 @@ extension Avatar {
     }
 }
 
-/// The other person’s photo for a direct message, or the picture of a space.
 struct SpaceAvatar: View {
     let store: AppStore
     let space: Space

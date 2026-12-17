@@ -35,7 +35,7 @@ public struct Reaction: Identifiable, Hashable, Sendable {
 }
 
 extension [Reaction] {
-    /// Adds my reaction, or removes it when `ownId` is nil. Has no effect if the list already agrees.
+    /// Pass `nil` for `ownId` to remove the reaction.
     mutating func set(_ name: String, by person: String, ownId: String?) {
         let index = firstIndex { $0.name == name }
         if let ownId {

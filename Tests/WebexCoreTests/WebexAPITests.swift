@@ -223,7 +223,7 @@ struct WebexAPITests {
         #expect(offline.revealMessageId == message.id)
         #expect(offline.errorBanner == nil)
 
-        // A rejected token shows its cached spaces only until then, and doesn't cancel another sign-in.
+        // A late rejection must preserve the new sign-in.
         let returning = try AppStore(directory: directory)
         async let rejected = returning.connect(Self.client(scope: "rejected"), persistToken: false)
         while returning.mode == .demo { await Task.yield() }

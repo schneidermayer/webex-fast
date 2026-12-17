@@ -11,7 +11,6 @@ enum JSON: Encodable, Equatable, Sendable {
     case bool(Bool)
     case null
 
-    /// Several times faster than `JSONDecoder`, which would have to guess each type.
     init(_ data: Data) throws {
         self.init(try JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed))
     }

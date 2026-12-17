@@ -1,7 +1,6 @@
 import Foundation
 @testable import WebexCore
 
-/// A stand-in for the Webex call service with one call in it.
 final class CallServer: URLProtocol, @unchecked Sendable {
     struct Request: Sendable {
         let method: String
@@ -23,7 +22,6 @@ final class CallServer: URLProtocol, @unchecked Sendable {
         /// The join works, but its reply never arrives.
         var losesJoin = false
         var joinReply: JSON?
-        /// The state of the call once it is joined.
         var joined: JSON?
         var failingReads = 0
         var slowRegistration = false

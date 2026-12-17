@@ -69,7 +69,6 @@ public final class AppStore {
     }
     @ObservationIgnored var ringTimeout: Task<Void, Never>?
     @ObservationIgnored var silencedCalls = Set<String>()
-    /// Calls that came in while another one was going on.
     @ObservationIgnored var waitingCalls: [URL: CallSession] = [:]
     /// Requests that end a call and must outlive it.
     @ObservationIgnored var farewells: [UUID: Task<Void, Never>] = [:]
@@ -81,14 +80,14 @@ public final class AppStore {
     public var viewingMessages = true
     @ObservationIgnored public var onUnread: ((Space) -> Void)?
     @ObservationIgnored public var onRead: ((String) -> Void)?
-    /// Called with the call that starts ringing, and with `nil` when it stops.
+    /// Receives the ringing call, then `nil` when ringing stops.
     @ObservationIgnored public var onRing: ((CallSession?) -> Void)?
 
     private var backend: any WebexBackend
     var live: WebexAPI? { backend as? WebexAPI }
     private(set) var cache: CacheStore
     public private(set) var hasKeychainToken = false
-    /// Tells a pending sign-in that another one, or a sign-out, came first.
+    /// Invalidates pending sign-ins on account changes.
     @ObservationIgnored private var accountChanges = 0
     private let directory: URL
     private var accountFile: URL { directory.appending(path: "account.json") }
@@ -375,7 +374,7 @@ public final class AppStore {
         spaces.first { $0.id == room || $0.id.webexResourceId == room }
     }
 
-    /// For background work: a failure must not change the connection state or show an error.
+    /// Suppresses background errors without changing connection status.
     func quietly<T>(_ action: (any WebexBackend) async throws -> T) async -> T? {
         let session = cache
         guard connectionStatus != .offline, let value = try? await action(backend), session === cache else { return nil }

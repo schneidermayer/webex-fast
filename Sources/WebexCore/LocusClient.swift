@@ -115,7 +115,7 @@ actor LocusClient {
         }
     }
 
-    /// Reads a call now. Returns `nil` if it no longer exists.
+    /// Returns `nil` if the call no longer exists.
     func reload(_ url: URL) async throws -> Locus? {
         do {
             let locus = try await read(url)
@@ -157,7 +157,7 @@ actor LocusClient {
         }
     }
 
-    /// Some of them may only carry their address.
+    /// Some calls include only a URL.
     private func activeCalls() async throws -> [Locus] {
         let list = try await send("GET", services.address(of: "locus").appending(path: "loci"))
         var calls = list.loci.array
@@ -266,7 +266,6 @@ actor LocusClient {
         }
     }
 
-    /// Lifts a mute that the host set.
     func liftHostMute(_ leg: Leg) async throws {
         guard let id = latest[leg.call]?.me.id.string else { return }
         try await send("PATCH", leg.call.appending(path: "participant/\(id)/controls"),
@@ -276,7 +275,7 @@ actor LocusClient {
 
     func keepAlive(_ url: URL) async throws { try await send("GET", url) }
 
-    /// Sends the mute state, and a negotiation message if there is one. Requests never overlap.
+    /// Serializes mute updates and negotiation messages.
     func media(_ leg: Leg, roap: RoapMessage? = nil) async throws -> Reply {
         let previous = mediaQueue
         let task = Task {

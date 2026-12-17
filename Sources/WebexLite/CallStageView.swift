@@ -25,7 +25,6 @@ struct CallMiniBar: View {
     }
 }
 
-/// The running time of a connected call, otherwise what it is waiting for.
 struct CallStatus: View {
     let call: CallSession
 
@@ -38,7 +37,6 @@ struct CallStatus: View {
     }
 }
 
-/// The picture of the chat that a call belongs to.
 struct CallAvatar: View {
     let store: AppStore
     let call: CallSession

@@ -6,7 +6,7 @@ struct Locus: Equatable, Sendable {
 
     init(_ json: JSON) { self.json = json }
 
-    /// Newer calls send their state as separate elements instead of one document.
+    /// Merges partial updates into the previous call state.
     init(url: URL, elements: [JSON], over previous: Locus?) {
         var json = previous?.json ?? ["url": .string(url.absoluteString)]
         for element in elements where element["data"] != .null {
@@ -64,7 +64,7 @@ struct Locus: Equatable, Sendable {
 
     // MARK: Incoming
 
-    /// Only a call that asks this person to answer may ring, never a meeting that is merely running.
+    /// Ring only on an explicit alert.
     var startsRinging: Bool {
         guard let alert = me.alertType.action.string, alert != "NONE" else { return false }
         return keepsRinging

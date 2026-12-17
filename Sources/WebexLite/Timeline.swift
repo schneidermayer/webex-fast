@@ -39,7 +39,7 @@ struct Timeline: View {
                                 await store.loadMessages(for: space.id, earlier: true)
                                 guard let anchor else { return }
                                 reader.scrollTo(anchor, anchor: .top)
-                                // Previews and reactions of the added messages arrive a moment later.
+                                // Hold the scroll position while previews load.
                                 self.anchor = anchor
                                 try? await Task.sleep(for: .seconds(5))
                                 if self.anchor == anchor { self.anchor = nil }
@@ -80,7 +80,7 @@ struct Timeline: View {
                       old == last || atBottom || messages.last?.personId == store.me.id else { return }
                 reader.scrollTo(Self.end, anchor: .bottom)
             }
-            // Reactions, previews and receipts arrive after the messages and make them taller.
+            // Previews, reactions and read receipts can change row heights.
             .onChange(of: store.details) { keepPosition(reader) }
             .onChange(of: readers) { keepPosition(reader) }
             .background {
@@ -136,7 +136,6 @@ struct Timeline: View {
         .padding(.horizontal, 8)
     }
 
-    /// Messages that a person sends in a row share one avatar and name.
     private func row(_ message: Message, _ readers: [Person]?, after previous: Message?) -> some View {
         let continued = previous.map(message.continues) == true && !store.pinned.contains(message.id)
         return VStack(spacing: 0) {

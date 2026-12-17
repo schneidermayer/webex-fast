@@ -1,6 +1,6 @@
 import Foundation
 
-/// Signed-in access to the Webex services behind the official apps: conversations, encryption and calls.
+/// Authenticated access to Webex conversations, encryption and calls.
 actor WebexServices {
     struct Device: Sendable {
         let url: URL
@@ -16,7 +16,6 @@ actor WebexServices {
         var errorDescription: String? { "Webex service error \(status)\(message.map { ": \($0)" } ?? "")" }
     }
 
-    /// Where each service runs.
     private struct Catalog {
         let links: [String: URL]
         /// The preferred host of each `cluster:service`.
@@ -106,7 +105,7 @@ actor WebexServices {
         do { return try await task.value } catch { catalog = nil; throw error }
     }
 
-    /// `cluster` is the middle part of a public room id, for rooms hosted in another region.
+    /// Use the cluster from the room ID for cross-region requests.
     func address(of service: String, cluster: String? = nil) async throws -> URL {
         let services = try await services()
         guard let home = services.links[service], Self.trusts(home) else {
