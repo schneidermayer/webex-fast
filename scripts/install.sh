@@ -39,7 +39,11 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-codesign --force --sign - "$APP_DIR"
+# A stable identity keeps Keychain, microphone and camera permissions across installs.
+IDENTITIES=$(security find-identity -v -p codesigning)
+IDENTITY=$(echo "$IDENTITIES" | awk '/Developer ID Application/ { print $2; exit }')
+[ -n "$IDENTITY" ] || IDENTITY=$(echo "$IDENTITIES" | awk '/Apple Development/ { print $2; exit }')
+codesign --force --timestamp=none --sign "${IDENTITY:--}" "$APP_DIR"
 touch "$APP_DIR"
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 if [ -x "$LSREGISTER" ]; then
