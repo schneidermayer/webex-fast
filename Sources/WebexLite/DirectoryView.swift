@@ -108,11 +108,11 @@ struct DirectoryView: View {
                 HStack(spacing: 5) {
                     Image(systemName: call.direction == .outgoing ? "arrow.up.right" : "arrow.down.left")
                     Text(call.direction.rawValue.capitalized)
-                    if call.direction != .declined {
+                    if call.direction == .incoming || call.direction == .outgoing {
                         Text(Duration.seconds(call.duration).formatted(.time(pattern: .minuteSecond)))
                     }
                 }
-                .font(.caption).foregroundStyle(call.direction == .declined ? Color.red : .secondary)
+                .font(.caption).foregroundStyle([.declined, .missed].contains(call.direction) ? Color.red : .secondary)
             }
             Spacer()
             Text(call.date, format: .dateTime.month().day().hour().minute()).foregroundStyle(.secondary)

@@ -60,9 +60,19 @@ public final class AppStore {
 
     public internal(set) var meetings: [Meeting] = []
     public var activeCall: CallSession?
+    @ObservationIgnored var native: NativeCall?
     public internal(set) var startingCall = false
-    public var canStartCall: Bool { activeCall == nil && incomingCall == nil && !startingCall }
-    public var incomingCall: CallSession?
+    public var canStartCall: Bool { isFree && incomingCall == nil && !startingCall }
+    var isFree: Bool { activeCall?.phase.isOver ?? true }
+    public var incomingCall: CallSession? {
+        didSet { if incomingCall?.id != oldValue?.id { ringingChanged() } }
+    }
+    @ObservationIgnored var ringTimeout: Task<Void, Never>?
+    @ObservationIgnored var silencedCalls = Set<String>()
+    /// Calls that came in while another one was going on.
+    @ObservationIgnored var waitingCalls: [URL: CallSession] = [:]
+    /// Requests that end a call and must outlive it.
+    @ObservationIgnored var farewells: [UUID: Task<Void, Never>] = [:]
     public internal(set) var recentCalls: [RecentCall] = []
     public var isCallMinimized = false
 
@@ -71,6 +81,8 @@ public final class AppStore {
     public var viewingMessages = true
     @ObservationIgnored public var onUnread: ((Space) -> Void)?
     @ObservationIgnored public var onRead: ((String) -> Void)?
+    /// Called with the call that starts ringing, and with `nil` when it stops.
+    @ObservationIgnored public var onRing: ((CallSession?) -> Void)?
 
     private var backend: any WebexBackend
     var live: WebexAPI? { backend as? WebexAPI }
@@ -79,6 +91,7 @@ public final class AppStore {
     private let directory: URL
     private var accountFile: URL { directory.appending(path: "account.json") }
     @ObservationIgnored private var eventTask: Task<Void, Never>?
+    @ObservationIgnored private var callTask: Task<Void, Never>?
 
     public init(backend: any WebexBackend = DemoBackend(), cache: CacheStore? = nil,
                 directory: URL = CacheStore.directory) throws {
@@ -87,7 +100,10 @@ public final class AppStore {
         self.cache = try cache ?? CacheStore()
     }
 
-    deinit { eventTask?.cancel() }
+    deinit {
+        eventTask?.cancel()
+        callTask?.cancel()
+    }
 
     public func bootstrap(forceDemo: Bool = false) async {
         guard eventTask == nil else { return }
@@ -182,6 +198,8 @@ public final class AppStore {
 
     private func startSession(user: Person? = nil, offline: Bool = false) async {
         eventTask?.cancel()
+        callTask?.cancel()
+        releaseCall()
         connectionStatus = offline ? .offline : .connecting
         back = []
         forward = []
@@ -191,6 +209,7 @@ public final class AppStore {
         errorBanner = nil
         startingCall = false
         activeCall = nil
+        waitingCalls = [:]
         incomingCall = nil
         isCallMinimized = false
         attachments = [:]
@@ -234,6 +253,7 @@ public final class AppStore {
         }
         guard cache === session else { return }
 
+        callTask = live.map { observeCalls(of: $0.calls) }
         let stream = backend.events()
         eventTask = Task { [weak self] in
             for await event in stream {

@@ -8,26 +8,35 @@ final class CallMedia {
     var microphone: WKMediaCaptureState = .none
     var camera: WKMediaCaptureState = .none
     var sharing = false
+    var remoteVideo = false
     var status: String?
     var error: String?
 
+    func reset() {
+        camera = .none
+        microphone = .none
+        error = nil
+        sharing = false
+        status = nil
+        remoteVideo = false
+    }
+
     func toggleMute(_ store: AppStore) {
-        if store.activeCall?.webLink == nil {
-            store.toggleMute()
-        } else if microphone != .none {
+        guard store.activeCall?.webLink != nil else { return store.toggleMute() }
+        if microphone != .none {
             webView?.setMicrophoneCaptureState(microphone == .active ? .muted : .active, completionHandler: nil)
         }
     }
 
     func toggleVideo(_ store: AppStore) {
-        if store.activeCall?.webLink == nil {
-            store.toggleVideo()
-        } else if camera != .none {
+        guard store.activeCall?.webLink != nil else { return store.toggleVideo() }
+        if camera != .none {
             webView?.setCameraCaptureState(camera == .active ? .muted : .active, completionHandler: nil)
         }
     }
 }
 
+/// Shows Webex’s meeting page, or the local page of a demo call.
 struct CallWebView: NSViewRepresentable {
     let store: AppStore
     let call: CallSession
@@ -37,13 +46,14 @@ struct CallWebView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
-        config.mediaTypesRequiringUserActionForPlayback = []
+        BrowserDelegate.configure(config)
         let coordinator = context.coordinator
         if call.webLink == nil {
             config.userContentController.add(coordinator, name: "loopback")
         }
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = coordinator
+        media.reset()
         media.webView = view
         if let url = call.webLink {
             coordinator.observers = [
@@ -54,11 +64,12 @@ struct CallWebView: NSViewRepresentable {
                     MainActor.assumeIsolated { coordinator?.cameraChanged(view) }
                 },
             ]
-            let hasLaunchMode = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains {
-                $0.name == "launchApp"
-            } == true
-            let link = hasLaunchMode ? url : url.appending(queryItems: [URLQueryItem(name: "launchApp", value: "true")])
-            view.load(URLRequest(url: link))
+            let browser = coordinator.browser
+            browser.onClose = { [store] in store.endCall() }
+            browser.onError = { [media] in media.error = $0 }
+            view.uiDelegate = browser
+            view.navigationDelegate = browser
+            view.load(URLRequest(url: url))
         } else {
             // WebKit exposes media devices only in secure contexts.
             view.loadHTMLString(loopbackPage, baseURL: URL(string: "https://demo.invalid"))
@@ -73,20 +84,13 @@ struct CallWebView: NSViewRepresentable {
 
     static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) {
         coordinator.observers.removeAll()
-        view.navigationDelegate = nil
+        coordinator.browser.closePopups()
         view.configuration.userContentController.removeScriptMessageHandler(forName: "loopback")
-        view.stopLoading()
-        view.setCameraCaptureState(.none, completionHandler: nil)
-        view.setMicrophoneCaptureState(.none, completionHandler: nil)
-        view.loadHTMLString("", baseURL: nil)
+        view.shutDown()
         let media = coordinator.media
         if media.webView === view {
             media.webView = nil
-            media.camera = .none
-            media.microphone = .none
-            media.error = nil
-            media.sharing = false
-            media.status = nil
+            media.reset()
         }
     }
 
@@ -94,6 +98,7 @@ struct CallWebView: NSViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         let store: AppStore
         let media: CallMedia
+        let browser = BrowserDelegate()
         var observers = [NSKeyValueObservation]()
         private var ready = false
         private var previous: String?

@@ -14,6 +14,7 @@ public final class WebexAPI: WebexBackend {
         baseURL = Self.defaultBaseURL
         session = URLSession(configuration: .ephemeral)
         services = WebexServices(session: session) { [tokens] in try await tokens!.access() }
+        calls = LocusClient(services: services)
     }
 
     private func authorized(_ request: URLRequest) async throws -> URLRequest {
@@ -26,6 +27,7 @@ public final class WebexAPI: WebexBackend {
     private let baseURL: URL
     private let session: URLSession
     let services: WebexServices
+    let calls: LocusClient
 
     public init(token: String, baseURL: URL = defaultBaseURL, session: URLSession = URLSession(configuration: .ephemeral)) {
         self.token = token
@@ -34,6 +36,7 @@ public final class WebexAPI: WebexBackend {
         self.baseURL = baseURL
         self.session = session
         services = WebexServices(session: session) { token }
+        calls = LocusClient(services: services)
     }
 
     public func me() async throws -> Person {
@@ -208,25 +211,35 @@ public final class WebexAPI: WebexBackend {
     }
 
     public func startCall(space: Space, video: Bool) async throws -> CallSession {
-        let dto: MeetingDTO = try await request("POST", path: "meetings", body: [
-            "roomId": space.id, "adhoc": true, "title": space.title,
-        ])
-        let url = try await joinURL(for: dto.model)
+        var target = CallTarget.space(space.id)
+        if space.kind == .direct {
+            async let people = members(roomId: space.id)
+            let user = try await me()
+            guard let peer = try await people.first(where: { $0.id != user.id }), !peer.email.isEmpty else {
+                throw WebexError.invalidInput("There’s nobody else to call in this space.")
+            }
+            target = .person(peer.email)
+        }
         return CallSession(title: space.title, spaceId: space.id, kind: video ? .video : .audio,
-                           webLink: url, isVideoOn: video)
+                           transport: .native(target), isVideoOn: video)
     }
 
     public func joinMeeting(_ meeting: Meeting, video: Bool) async throws -> CallSession {
-        let url = try await joinURL(for: meeting)
+        let transport: CallTransport
+        if let address = meeting.sipAddress, !address.isEmpty {
+            transport = .native(.meeting(address: address, page: try? await joinURL(for: meeting)))
+        } else {
+            transport = .web(try await joinURL(for: meeting))
+        }
         return CallSession(title: meeting.title, spaceId: meeting.roomId, meetingId: meeting.id,
-                           kind: .meeting, webLink: url, isVideoOn: video)
+                           kind: .meeting, transport: transport, isVideoOn: video)
     }
 
     public func joinMeeting(number: String, password: String) async throws -> CallSession {
         var fields = ["meetingNumber": number]
         if !password.isEmpty { fields["password"] = password }
         let url = try await joinURL(fields)
-        return CallSession(title: "Webex meeting", kind: .meeting, webLink: url, isVideoOn: true)
+        return CallSession(title: "Webex meeting", kind: .meeting, transport: .web(url), isVideoOn: true)
     }
 
     private func joinURL(for meeting: Meeting) async throws -> URL {
@@ -247,7 +260,7 @@ public final class WebexAPI: WebexBackend {
 
     public func events() -> AsyncStream<WebexEvent> {
         let services = services
-        let mercury = MercuryClient(services: services, session: session)
+        let mercury = MercuryClient(services: services, session: session, calls: calls)
         return AsyncStream { continuation in
             let task = Task {
                 while !Task.isCancelled {
@@ -260,7 +273,11 @@ public final class WebexAPI: WebexBackend {
                 }
                 continuation.finish()
             }
-            continuation.onTermination = { _ in task.cancel() }
+            let polling = Task { [calls] in await calls.poll() }
+            continuation.onTermination = { _ in
+                task.cancel()
+                polling.cancel()
+            }
         }
     }
 

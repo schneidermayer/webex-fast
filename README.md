@@ -23,7 +23,7 @@ For the first sign-in, [register your own integration](https://developer.webex.c
 
 The app saves the integration and tokens in Keychain after successful sign-in and refreshes access automatically. Sign Out removes the local credentials. To use a manual [Webex token](https://developer.webex.com/), expand **Use an access token**. `WEBEX_ACCESS_TOKEN` overrides saved credentials at launch.
 
-Space calls use [ad hoc Webex meetings](https://developer.webex.com/meeting/docs/api/v1/meetings/create-a-meeting) and require `spark:all`. Live meetings open in WebKit. Use the meeting page to share your screen or raise your hand.
+Calls to people and spaces run natively: the app signals through the same Webex call service as the official client and sends audio, video and screen sharing with WebRTC. Meetings with a SIP address join the same way and fall back to the Webex meeting page, which also handles links and meeting numbers. macOS asks for the microphone and camera on the first call.
 
 Drafts, favorites, mute settings, pins, unread counts and call history stay on this Mac. Cached messages remain searchable offline. Enable notifications in the installed app’s Settings.
 
