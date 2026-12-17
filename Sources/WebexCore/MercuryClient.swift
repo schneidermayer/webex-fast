@@ -1,11 +1,28 @@
 import Foundation
 
+protocol MercurySocket: Sendable {
+    func send(_ message: URLSessionWebSocketTask.Message) async throws
+    func receive() async throws -> URLSessionWebSocketTask.Message
+    func cancel(with closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?)
+}
+
+extension URLSessionWebSocketTask: MercurySocket {}
+
 struct MercuryClient: Sendable {
     let services: WebexServices
     let session: URLSession
     let calls: LocusClient
 
-    func run(onEvent: @Sendable (WebexEvent) -> Void) async throws {
+    func run(
+        open: (URLSession, URL) -> any MercurySocket = { session, url in
+            let socket = session.webSocketTask(with: url)
+            socket.maximumMessageSize = 16 << 20
+            socket.resume()
+            return socket
+        },
+        retryDelay: (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        onEvent: @Sendable (WebexEvent) -> Void
+    ) async throws {
         let keys = try await services.keys()
         let device = try await services.device()
         let url = device.socket.appending(queryItems: [
@@ -14,9 +31,7 @@ struct MercuryClient: Sendable {
         ])
         var failures = 0
         while !Task.isCancelled {
-            let socket = session.webSocketTask(with: url)
-            socket.maximumMessageSize = 16 << 20
-            socket.resume()
+            let socket = open(session, url)
             var connected = false
             do {
                 try await listen(socket, keys: keys, connected: &connected, onEvent: onEvent)
@@ -27,13 +42,13 @@ struct MercuryClient: Sendable {
                 failures = connected ? 1 : failures + 1
                 guard failures < 3 else { throw error }
                 onEvent(.connection(.reconnecting))
-                try await Task.sleep(for: .seconds(2 * failures))
+                try await retryDelay(.seconds(2 * failures))
                 onEvent(.refresh)
             }
         }
     }
 
-    private func listen(_ socket: URLSessionWebSocketTask, keys: KMSClient, connected: inout Bool,
+    private func listen(_ socket: any MercurySocket, keys: KMSClient, connected: inout Bool,
                         onEvent: @Sendable (WebexEvent) -> Void) async throws {
         var heartbeat: Task<Void, Never>?
         defer {
@@ -114,7 +129,7 @@ struct MercuryClient: Sendable {
     }
 }
 
-private extension URLSessionWebSocketTask {
+private extension MercurySocket {
     func sendJSON(_ object: [String: Any]) async throws {
         let data = try JSONSerialization.data(withJSONObject: object)
         try await send(.string(String(decoding: data, as: UTF8.self)))
