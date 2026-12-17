@@ -11,7 +11,7 @@ struct PeopleView: View {
 
     var body: some View {
         let canManage = !space.isLocked || space.isModerator(store.me)
-        let people = space.members.filter { space.kind != .direct || $0.id != store.me.id }.map(store.profile)
+        let members = space.members.filter { space.kind != .direct || $0.id != store.me.id }
         VStack(spacing: 14) {
             if space.kind != .direct && canManage {
                 HStack {
@@ -28,14 +28,15 @@ struct PeopleView: View {
             }
             ScrollView {
                 LazyVStack(spacing: 13) {
-                    ForEach(people) { person in
+                    ForEach(members) { member in
+                        let person = store.profile(member)
                         HStack(spacing: 12) {
                             Avatar(person, size: 38)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(person.displayName).fontWeight(.medium)
                                 Text(person.email).textSelection(.enabled).foregroundStyle(.secondary)
                             }
-                            if person.isModerator == true { Text("Moderator").foregroundStyle(.secondary) }
+                            if member.isModerator == true { Text("Moderator").foregroundStyle(.secondary) }
                             Spacer()
                             if space.kind != .direct && person.id != store.me.id && !person.email.isEmpty {
                                 IconButton("Send a direct message", "bubble.left") {
@@ -45,7 +46,7 @@ struct PeopleView: View {
                             if space.kind != .direct && (canManage || person.id == store.me.id) {
                                 let own = person.id == store.me.id
                                 IconButton(own ? "Leave space" : "Remove from space", own ? "rectangle.portrait.and.arrow.right" : "person.badge.minus") {
-                                    removing = person
+                                    removing = member
                                 }
                             }
                         }
