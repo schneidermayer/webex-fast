@@ -135,7 +135,8 @@ struct DirectoryView: View {
         var seen = Set(rooms.flatMap(\.members).map(\.id) + [store.me.id])
         let found = (results ?? []).filter { !$0.email.isEmpty && seen.insert($0.id).inserted }
         let local = store.spaces.flatMap(\.members).filter {
-            !$0.email.isEmpty && seen.insert($0.id).inserted && (matches($0.displayName) || matches($0.email))
+            !$0.email.isEmpty && !seen.contains($0.id) && (matches($0.displayName) || matches($0.email))
+                && seen.insert($0.id).inserted
         }
         return (found + local).sorted { $0.displayName < $1.displayName }
     }

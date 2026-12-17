@@ -5,7 +5,6 @@ import WebexCore
 struct Composer: View {
     @Bindable var store: AppStore
     let space: Space
-    @Environment(\.undoManager) private var undo
     @FocusState private var focused: Bool
     @State private var choosingFile = false
     @State private var mentioning = false
@@ -69,6 +68,7 @@ struct Composer: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 7)
                     .focused($focused)
+                    .id(space.id) // ⌘Z must not bring back text from another space.
                     .onExitCommand(perform: cancel)
                     .onSubmit {
                         if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
@@ -106,7 +106,6 @@ struct Composer: View {
         .task(id: space.id) {
             mentioning = false
             choosingFile = false
-            undo?.removeAllActions() // ⌘Z must not bring back text from another space.
             await Task.yield()
             focused = true
         }
