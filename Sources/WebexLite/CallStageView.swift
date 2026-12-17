@@ -11,6 +11,7 @@ struct CallMiniBar: View {
             Circle().fill(call.phase == .connected ? Color.webexGreen : .orange).frame(width: 8, height: 8)
             Text(call.title).fontWeight(.semibold).lineLimit(1)
             CallStatus(call: call)
+            if let notice = call.notice { Text(notice).lineLimit(1).foregroundStyle(.orange) }
             Spacer()
             DeviceButtons(store: store, call: call)
                 .labelStyle(.iconOnly)
@@ -50,7 +51,7 @@ struct CallStageView: View {
                 Spacer()
                 if let url = call.webLink {
                     Link("Open in browser", destination: url)
-                } else if call.meetingPage != nil, !call.phase.isOver {
+                } else if call.canUseMeetingPage {
                     Button("Use meeting page", action: store.useMeetingPage).buttonStyle(.link)
                 }
                 Button("Back to chat", systemImage: "chevron.down") { store.isCallMinimized = true }

@@ -61,7 +61,12 @@ extension AppStore {
         guard canStartCall else { return }
         let session = cache
         startingCall = true
-        defer { if session === cache { startingCall = false } }
+        defer {
+            if session === cache {
+                startingCall = false
+                ringWaitingCalls()
+            }
+        }
         guard let call = await perform(action) else { return }
         open(call)
     }
@@ -86,6 +91,7 @@ extension AppStore {
 
     func record(_ call: CallSession, as outcome: RecentCall.Direction? = nil) {
         let recent = RecentCall(call, as: outcome)
+        recentCalls.removeAll { $0.id == recent.id }
         recentCalls.insert(recent, at: 0)
         cache.record(recent)
     }
@@ -115,9 +121,10 @@ extension AppStore {
     }
 
     public func endCall() {
-        if let activeCall, !activeCall.phase.isOver { record(activeCall) }
+        if let activeCall, !activeCall.phase.isOver { record(activeCall, as: native?.isUnanswered == true ? .declined : nil) }
         releaseCall()
         activeCall = nil
         isCallMinimized = false
+        ringWaitingCalls()
     }
 }

@@ -102,6 +102,12 @@ actor WebexServices {
         do { return try await task.value } catch { registration = nil; throw error }
     }
 
+    /// The next connection registers again, in case this device expired.
+    func forgetDevice() {
+        registration = nil
+        encryption = nil
+    }
+
     private func register() async throws -> Device {
         let body: JSON = [
             "deviceName": "webex-lite", "deviceType": "DESKTOP", "model": "macOS", "localizedModel": "macOS",

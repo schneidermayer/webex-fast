@@ -6,8 +6,8 @@ public enum CallMediaError: LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .microphoneDenied:
-            "webex-lite can’t use the microphone. Allow it in System Settings › Privacy & Security › Microphone, then call again."
-        case .microphoneMissing: "No working microphone was found. Connect one, then call again."
+            "webex-lite can’t use the microphone. Allow it in System Settings › Privacy & Security › Microphone, then try again."
+        case .microphoneMissing: "No working microphone was found. Connect one, then try again."
         case .camera: "The camera is unavailable. Check System Settings › Privacy & Security › Camera."
         case .screen: "Screen sharing is unavailable. Check System Settings › Privacy & Security › Screen & System Audio Recording."
         case .unavailable(let reason): "The call’s audio and video failed: \(reason)"
@@ -47,22 +47,28 @@ final class NativeCall {
     private let session: () -> CallSession?
     private let update: (_ change: (inout CallSession) -> Void) -> Void
     private let onEnd: (CallPhase, _ page: URL?) -> Void
+    private let correlation = UUID().uuidString.lowercased()
 
     private var engine: (any CallMediaEngine)?
-    private var device: URL?
-    private var leg: LocusClient.Leg
+    private var leg: LocusClient.Leg?
     private var locus: Locus?
     private var roap = Roap()
     private var roapError: Error?
     private var relayReply: RoapMessage?
     private var over = false
     private var joining = false
+    /// The service may have let us in without us seeing its reply.
+    private var joinedUnseen = false
+    private(set) var isAnsweredElsewhere = false
     private var mediaReady = false
     private var negotiated = false
     private var restarted = false
     private var choosingScreen = false
     private var sharing = false
+    private var shares = 0
+    private var holdsFloor = false
     private var sawOwnShare = false
+    private var stopping: Task<Void, Never>?
     private var operations: Task<Void, Never>?
 
     init(target: CallTarget, direct: Bool, client: LocusClient, session: @escaping () -> CallSession?,
@@ -73,11 +79,14 @@ final class NativeCall {
         self.session = session
         self.update = update
         self.onEnd = onEnd
-        let call: URL? = if case .incoming(let url) = target { url } else { nil }
-        leg = LocusClient.Leg(call: call ?? URL(filePath: "/"), correlation: UUID().uuidString.lowercased())
     }
 
-    func owns(_ call: URL?) -> Bool { call == leg.call }
+    private var invitation: URL? { if case .incoming(let url) = target { url } else { nil } }
+
+    /// An incoming call that the caller still waits for.
+    var isUnanswered: Bool { invitation != nil && leg == nil && !joining }
+
+    func owns(_ call: URL) -> Bool { call == leg?.call ?? invitation }
 
     // MARK: Connecting
 
@@ -86,7 +95,7 @@ final class NativeCall {
         self.engine = engine
         // Later media changes queue up behind the connection.
         operations = Task {
-            do { try await connect(engine) } catch { await fail(error) }
+            do { try await connect(engine) } catch { fail(error) }
         }
     }
 
@@ -97,23 +106,37 @@ final class NativeCall {
         if video, !camera { update { $0.isVideoOn = false; $0.notice = CallMediaError.camera.errorDescription } }
         guard !over else { return }
 
-        let device = try await client.device()
-        self.device = device
         joining = true
         defer { joining = false }
-        let reply = try await client.join(target, correlation: leg.correlation)
+        let device = try await client.device()
+        if let invitation {
+            // Joining a call that is already over would start a new one.
+            let call = try await client.reload(invitation)
+            guard call?.keepsRinging == true else {
+                joining = false
+                return withdraw(call)
+            }
+        }
+        guard !over else { return }
+        let reply: LocusClient.Reply
+        do {
+            reply = try await client.join(target, device: device, correlation: correlation)
+        } catch {
+            joinedUnseen = error is URLError || (error as? WebexServices.Failure)?.status ?? 0 >= 500
+            throw error
+        }
         guard let locus = reply.locus, let url = locus.url else { throw URLError(.badServerResponse) }
-        leg = LocusClient.Leg(call: url, correlation: leg.correlation, mediaId: reply.mediaId ?? "")
-        self.locus = locus
+        leg = LocusClient.Leg(call: url, device: device, correlation: correlation, mediaId: reply.mediaId ?? "")
         joining = false
         guard !over else { return }
+        guard locus.isComplete else { throw URLError(.badServerResponse) }
         apply(locus)
         if direct { limitRinging() }
 
         var answer = reply.roap
         if locus.isInLobby(device: device) {
             try await waitForAdmission(device)
-            answer = try await client.media(currentLeg, roap: .relayRequest).roap
+            answer = try await send(.relayRequest)
         }
         guard !over else { return }
         let relay = try await relay(from: answer)
@@ -128,7 +151,7 @@ final class NativeCall {
         if answer == nil, await wait(.seconds(10), until: { self.relayReply != nil }) { answer = relayReply }
         guard let answer, answer.kind == .relayResponse else { return nil }
         if !answer.headers.contains(RoapMessage.noOK) {
-            _ = try await client.media(currentLeg, roap: RoapMessage(.ok, seq: answer.seq))
+            try await send(RoapMessage(.ok, seq: answer.seq))
         }
         return answer.relay
     }
@@ -149,7 +172,10 @@ final class NativeCall {
     private func limitRinging() {
         Task {
             let answered = await wait(.seconds(90)) { ![.calling, .ringing].contains(self.progress) }
-            if !answered, !over { await end(.ended("No answer")) }
+            guard !answered, !over, let leg else { return }
+            // The answer may have been missed.
+            if let latest = try? await client.reload(leg.call) { apply(latest) }
+            if [.calling, .ringing].contains(progress) { end(.ended("No answer")) }
         }
     }
 
@@ -164,11 +190,15 @@ final class NativeCall {
 
     // MARK: Negotiation
 
-    private var currentLeg: LocusClient.Leg {
-        var leg = leg
-        leg.audioMuted = session()?.isMuted ?? true
-        leg.videoMuted = session()?.isVideoOn != true
-        return leg
+    /// Sends the mute state, with a negotiation message if there is one.
+    @discardableResult
+    private func send(_ message: RoapMessage? = nil) async throws -> RoapMessage? {
+        guard var current = leg else { throw URLError(.cancelled) }
+        current.audioMuted = session()?.isMuted ?? true
+        current.videoMuted = session()?.isVideoOn != true
+        let reply = try await client.media(current, roap: message)
+        if let id = reply.mediaId { leg?.mediaId = id }
+        return reply.roap
     }
 
     private func negotiate(restart: Bool = false) async throws {
@@ -186,9 +216,7 @@ final class NativeCall {
             do {
                 switch action {
                 case .send(let message):
-                    let reply = try await client.media(currentLeg, roap: message)
-                    if let id = reply.mediaId { leg.mediaId = id }
-                    if let answer = reply.roap, answer.kind != .relayResponse { await run(roap.receive(answer)) }
+                    if let answer = try await send(message), answer.kind != .relayResponse { await run(roap.receive(answer)) }
                 case .createOffer(let restart, let relay):
                     let sdp = try await SDP.outgoing(engine.createOffer(restart: restart, relay: relay))
                     await run(roap.offered(sdp))
@@ -214,7 +242,7 @@ final class NativeCall {
     }
 
     func receive(_ message: RoapMessage, correlation: String) {
-        guard correlation == leg.correlation, !over else { return }
+        guard correlation == self.correlation, !over else { return }
         if message.kind == .relayResponse {
             relayReply = message
         } else {
@@ -234,12 +262,16 @@ final class NativeCall {
     // MARK: State
 
     private var progress: CallPhase {
-        guard let locus, let device else { return .connecting }
-        return locus.phase(direct: direct, device: device)
+        guard let locus, let leg else { return .connecting }
+        return locus.phase(direct: direct, device: leg.device)
     }
 
     func apply(_ next: Locus) {
-        guard !over, let device else { return }
+        guard !over else { return }
+        guard let leg else {
+            if isUnanswered, !next.keepsRinging { withdraw(next) }
+            return
+        }
         let previous = locus
         locus = next
         var people = next.participants
@@ -251,30 +283,38 @@ final class NativeCall {
             }
             call.participants = people
         }
-        if previous?.isSharedByOthers != next.isSharedByOthers {
+        if previous?.isSharedByOthers ?? false != next.isSharedByOthers {
             let visible = next.isSharedByOthers
             Task { await engine?.showShare(visible) }
         }
-        if next.isSharedByMe { sawOwnShare = true }
-        if sharing, sawOwnShare, next.isSharedByOthers {
-            update { $0.notice = "Someone else started sharing." }
+        if holdsFloor, next.isSharedByMe {
+            sawOwnShare = true
+        } else if sharing, sawOwnShare {
+            holdsFloor = false
+            update { $0.notice = next.isSharedByOthers ? "Someone else started sharing." : "Your screen share was stopped." }
             stopSharing()
         }
-        if next.isMutedByHost, previous?.isMutedByHost == false, session()?.isMuted == false {
+        // Some meetings mute everyone who joins.
+        if next.isMutedByHost, previous?.isMutedByHost != true, session()?.isMuted == false {
             update { $0.isMuted = true; $0.notice = "The host muted you." }
             syncMute()
         }
-        if case .ended(let reason) = next.phase(direct: direct, device: device) {
+        if case .ended(let reason) = next.phase(direct: direct, device: leg.device) {
             let unanswered = direct && session()?.connectedAt == nil && reason == "Call ended"
-            Task { await end(.ended(unanswered ? "No answer" : reason)) }
+            end(.ended(unanswered ? "No answer" : reason))
         } else {
             refreshPhase()
         }
     }
 
     func callVanished() {
-        guard !over, locus != nil else { return }
-        Task { await end(.ended("Call ended")) }
+        guard !over, leg != nil || isUnanswered else { return }
+        end(.ended("Call ended"))
+    }
+
+    private func withdraw(_ call: Locus?) {
+        isAnsweredElsewhere = call?.answeredElsewhere == true
+        end(.ended(isAnsweredElsewhere ? "Answered or declined on another device" : "Call ended"))
     }
 
     private func refreshPhase() {
@@ -309,21 +349,21 @@ final class NativeCall {
             update { $0.isVideoOn = false; $0.notice = CallMediaError.camera.errorDescription }
             syncVideo()
         case .microphoneLost:
-            update { $0.notice = "The microphone was disconnected. Others can’t hear you." }
+            update { $0.isMuted = true; $0.notice = "The microphone was disconnected. Unmute to try again." }
+            syncMute()
         }
     }
 
     private func reconnect() {
         guard !restarted, negotiated else {
-            Task { await end(.failed("The connection to the call was lost.")) }
-            return
+            return end(.failed("The connection to the call was lost."))
         }
         restarted = true
         enqueue { [self] in
             for attempt in 1...3 {
                 do { return try await negotiate(restart: true) } catch where attempt < 3 && !over {
                     try? await Task.sleep(for: .seconds(3))
-                } catch { await end(.failed("The connection to the call was lost.")) }
+                } catch { end(.failed("The connection to the call was lost.")) }
             }
         }
     }
@@ -335,8 +375,8 @@ final class NativeCall {
         Task { await engine?.setMuted(muted) }
         enqueue { [self] in
             do {
-                _ = try await client.media(currentLeg)
-                if session()?.isMuted == false, locus?.isMutedByHost == true { try await client.liftHostMute(leg) }
+                try await send()
+                if session()?.isMuted == false, locus?.isMutedByHost == true, let leg { try await client.liftHostMute(leg) }
             } catch {
                 guard !over, session()?.isMuted == false, locus?.isMutedByHost == true else { return }
                 update { $0.isMuted = true; $0.notice = "The host doesn’t allow you to unmute." }
@@ -352,7 +392,7 @@ final class NativeCall {
                 let offer = try await engine.setVideo(on)
                 enqueue { [self] in
                     do {
-                        if offer { try await negotiate() } else { _ = try await client.media(currentLeg) }
+                        if offer { try await negotiate() } else { try await send() }
                     } catch {
                         update { $0.notice = error.localizedDescription }
                     }
@@ -369,29 +409,32 @@ final class NativeCall {
         choosingScreen = true
         Task {
             defer { choosingScreen = false }
+            await stopping?.value
             do {
                 guard try await engine.startSharing(), !over else { return }
                 sharing = true
-                sawOwnShare = false
+                shares += 1
                 update { $0.isScreenSharing = true; $0.notice = nil }
-                enqueue { [self] in await offerShare() }
+                enqueue { [self, shares] in await offerShare(shares) }
             } catch {
                 update { $0.notice = error.localizedDescription }
             }
         }
     }
 
-    private func offerShare() async {
-        guard sharing else { return }
+    private func offerShare(_ share: Int) async {
+        guard sharing, share == shares, let leg else { return }
         do {
             try await negotiate()
             if locus?.content == .null {
                 await client.refresh(leg.call)
                 _ = await wait(.seconds(5)) { self.locus?.content != .null }
             }
-            guard sharing, !over else { return }
+            guard sharing, share == shares, !over else { return }
+            holdsFloor = true
             try await client.share(leg, granted: true)
         } catch {
+            guard share == shares else { return }
             update { $0.notice = "Couldn’t share your screen. \(error.localizedDescription)" }
             stopSharing()
         }
@@ -401,27 +444,33 @@ final class NativeCall {
         guard sharing else { return }
         sharing = false
         update { $0.isScreenSharing = false }
+        // The capture ends now, even if the service has to wait for other changes.
+        stopping = Task { await engine?.stopSharing() }
         enqueue { [self] in
-            await engine?.stopSharing()
-            if locus?.isSharedByOthers != true { try? await client.share(leg, granted: false) }
+            await stopping?.value
+            let release = holdsFloor && locus?.isSharedByOthers != true
+            holdsFloor = false
+            sawOwnShare = false
+            if release, let leg { try? await client.share(leg, granted: false) }
             do { try await negotiate() } catch { update { $0.notice = error.localizedDescription } }
         }
     }
 
     // MARK: Ending
 
-    private func fail(_ error: Error) async {
+    private func fail(_ error: Error) {
         guard !over else { return }
         var page: URL?
-        if case .meeting(_, let link) = target, !(error is CallMediaError) { page = link }
-        await end(.failed(error.localizedDescription), page: page)
+        // The meeting page needs a microphone too, but it may get along with everything else.
+        let silent = [.microphoneDenied, .microphoneMissing].contains(error as? CallMediaError)
+        if case .meeting(_, let link) = target, !silent { page = link }
+        end(.failed(error.localizedDescription), page: page)
     }
 
-    private func end(_ phase: CallPhase, page: URL? = nil) async {
+    private func end(_ phase: CallPhase, page: URL? = nil) {
         guard !over else { return }
         close()
         onEnd(phase, page)
-        await leave()
     }
 
     /// Stops the media at once. `leave` then tells the service.
@@ -431,9 +480,14 @@ final class NativeCall {
         engine = nil
     }
 
-    func leave() async {
+    func leave(declining: Bool) async {
         while joining { try? await Task.sleep(for: .milliseconds(50)) }
-        guard let id = locus?.me.id.string else { return }
-        await client.leave(leg, as: id)
+        if let leg {
+            await client.leave(leg, as: locus?.me.id.string)
+        } else if joinedUnseen {
+            await client.abandon(correlation)
+        } else if declining, let invitation {
+            await client.decline(invitation)
+        }
     }
 }

@@ -10,7 +10,7 @@ public enum CallTarget: Equatable, Sendable {
 }
 
 enum CallSignal: Equatable, Sendable {
-    case connected
+    case connected, disconnected
     case changed(URL, elements: [JSON])
     case roap(RoapMessage, correlation: String)
 }
@@ -39,6 +39,7 @@ extension MercuryClient.Frame {
 actor LocusClient {
     struct Leg: Sendable {
         let call: URL
+        let device: URL
         let correlation: String
         var mediaId = ""
         var audioMuted = false
@@ -68,6 +69,7 @@ actor LocusClient {
     private var outdated = Set<URL>()
     private var routes: [String: String] = [:]
     private var mediaQueue: Task<Void, Never>?
+    private var connected = false
 
     init(services: WebexServices) {
         self.services = services
@@ -79,7 +81,10 @@ actor LocusClient {
     func receive(_ signal: CallSignal) {
         switch signal {
         case .connected:
+            connected = true
             Task { await scan() }
+        case .disconnected:
+            connected = false
         case .changed(let url, let elements):
             if !elements.isEmpty, latest[url]?.revision == nil {
                 latest[url] = Locus(url: url, elements: elements, over: latest[url])
@@ -94,20 +99,40 @@ actor LocusClient {
         outdated.insert(url)
         guard WebexServices.trusts(url), reading.insert(url).inserted else { return }
         Task {
-            var retried = false
+            var failures = 0
             while outdated.remove(url) != nil {
                 do {
-                    publish(try await read(url), at: url)
-                } catch let error as WebexServices.Failure where [403, 404, 410].contains(error.status) {
-                    latest[url] = nil
-                    output.yield(.gone(url))
-                } catch let error as WebexServices.Failure where [429, 503].contains(error.status) && !retried {
-                    retried = true
+                    _ = try await reload(url)
+                    failures = 0
+                } catch where failures < 3 {
+                    // The event that asked for this won’t come again.
+                    failures += 1
                     outdated.insert(url)
-                    try? await Task.sleep(for: .seconds(2))
+                    try? await Task.sleep(for: .seconds(1 << failures))
                 } catch {}
             }
             reading.remove(url)
+        }
+    }
+
+    /// Reads a call now. Returns `nil` if it no longer exists.
+    func reload(_ url: URL) async throws -> Locus? {
+        do {
+            let locus = try await read(url)
+            publish(locus, at: url)
+            return latest[url] ?? locus
+        } catch let error as WebexServices.Failure where [403, 404, 410].contains(error.status) {
+            latest[url] = nil
+            output.yield(.gone(url))
+            return nil
+        }
+    }
+
+    /// Stands in for events while the socket is down.
+    func poll() async {
+        while !Task.isCancelled {
+            do { try await Task.sleep(for: .seconds(connected || latest.isEmpty ? 15 : 5)) } catch { return }
+            if !connected { await scan() }
         }
     }
 
@@ -124,28 +149,32 @@ actor LocusClient {
     }
 
     /// Finds calls that started, changed or ended while no events arrived.
-    private func scan() async {
+    func scan() async {
         latest.keys.forEach(refresh)
-        guard let base = try? await services.address(of: "locus"),
-              let list = try? await send("GET", base.appending(path: "loci")).0 else { return }
+        for call in (try? await activeCalls()) ?? [] {
+            guard let url = call.url else { continue }
+            if call.isComplete { publish(call, at: url) } else { refresh(url) }
+        }
+    }
+
+    /// Some of them may only carry their address.
+    private func activeCalls() async throws -> [Locus] {
+        let list = try await send("GET", services.address(of: "locus").appending(path: "loci")).0
         var calls = list.loci.array
         for cluster in list.remoteLocusClusterUrls.array.compactMap(\.url) {
             calls += (try? await send("GET", cluster).0.loci.array) ?? []
         }
-        for call in calls.map(Locus.init) {
-            guard let url = call.url else { continue }
-            if call.isComplete { publish(call, at: url) } else { refresh(url) }
-        }
-        let known = Set(calls.compactMap { $0["url"].url })
-        list.locusUrls.array.compactMap(\.url).filter { !known.contains($0) }.forEach(refresh)
+        let known = Set(calls.compactMap { $0["url"].string })
+        calls += list.locusUrls.array.filter { !known.contains($0.string ?? "") }.map { ["url": $0] }
+        return calls.map { Locus($0) }
     }
 
     // MARK: Calls
 
     func device() async throws -> URL { try await services.device().url }
 
-    func join(_ target: CallTarget, correlation: String) async throws -> Reply {
-        let device = try await device()
+    /// The call in the reply always has an address, but its state may be incomplete.
+    func join(_ target: CallTarget, device: URL, correlation: String) async throws -> Reply {
         var body = Self.joinBody(device: device, correlation: correlation, roap: .relayRequest)
         let url: URL
         switch target {
@@ -160,9 +189,26 @@ actor LocusClient {
         let json = try await send("POST", url, query: ["alternateRedirect": "true"], body: body).0
         guard let address = json.locus["url"].url else { throw URLError(.badServerResponse) }
         var reply = Reply(json)
-        if reply.locus == nil { reply.locus = try await read(address) }
+        if reply.locus == nil {
+            let joined = Locus(json.locus)
+            reply.locus = (try? await read(address)).flatMap { $0.isComplete ? $0 : nil } ?? joined
+        }
         latest[address] = reply.locus
         return reply
+    }
+
+    /// Leaves a call after the reply to its join request got lost.
+    func abandon(_ correlation: String) async {
+        for pause in [0, 2, 4, 8] {
+            try? await Task.sleep(for: .seconds(pause))
+            for var call in (try? await activeCalls()) ?? [] {
+                guard let url = call.url else { continue }
+                if !call.isComplete { call = (try? await read(url)) ?? call }
+                let own = call.me.devices.array.first { $0.correlationId.string == correlation }
+                guard let device = own?["url"].url else { continue }
+                return await leave(Leg(call: url, device: device, correlation: correlation), as: call.me.id.string)
+            }
+        }
     }
 
     private func callAddress(space id: String) async throws -> URL {
@@ -183,11 +229,20 @@ actor LocusClient {
         _ = try? await update(call, "participant/decline", Self.declineBody(device: device))
     }
 
-    func leave(_ leg: Leg, as participant: String) async {
-        guard let device = try? await device() else { return }
-        let body = Self.leaveBody(device: device, correlation: leg.correlation)
-        _ = try? await update(leg.call, "participant/\(participant)/leave", body)
-        latest[leg.call] = nil
+    func leave(_ leg: Leg, as participant: String?) async {
+        defer { latest[leg.call] = nil }
+        let body = Self.leaveBody(device: leg.device, correlation: leg.correlation)
+        for pause in [0, 1, 2, 4] {
+            try? await Task.sleep(for: .seconds(pause))
+            do {
+                var id = participant
+                if id == nil { id = try await read(leg.call).me.id.string }
+                guard let id else { continue }
+                return try await update(leg.call, "participant/\(id)/leave", body)
+            } catch let error as WebexServices.Failure where (400..<500).contains(error.status) && error.status != 429 {
+                return
+            } catch {}
+        }
     }
 
     /// Lifts a mute that the host set.
@@ -212,10 +267,9 @@ actor LocusClient {
     }
 
     private func sendMedia(_ leg: Leg, roap: RoapMessage?) async throws -> Reply {
-        let device = try await device()
         for attempt in 0... {
             guard let locus = latest[leg.call], let me = locus.me["url"].url else { break }
-            let body = Self.mediaBody(leg, device: device, roap: roap, sequence: locus.json.sequence)
+            let body = Self.mediaBody(leg, roap: roap, sequence: locus.json.sequence)
             do {
                 let reply = Reply(try await send("PUT", me.appending(path: "media"), body: body).0)
                 if let locus = reply.locus { publish(locus, at: leg.call) }
@@ -234,8 +288,8 @@ actor LocusClient {
         guard let locus = latest[leg.call], let me = locus.me["url"].url, let url = locus.content["url"].url else {
             throw WebexError.invalidInput("Screen sharing isn’t available in this call.")
         }
-        try await send("PUT", url, body: Self.floorBody(granted: granted, me: me, device: device()))
-        refresh(leg.call)
+        try await send("PUT", url, body: Self.floorBody(granted: granted, me: me, device: leg.device))
+        _ = try? await reload(leg.call)
     }
 
     private func update(_ call: URL, _ path: String, _ body: JSON) async throws {
@@ -280,9 +334,9 @@ actor LocusClient {
         ]
     }
 
-    static func mediaBody(_ leg: Leg, device url: URL, roap: RoapMessage?, sequence: JSON) -> JSON {
+    static func mediaBody(_ leg: Leg, roap: RoapMessage?, sequence: JSON) -> JSON {
         var sdp: JSON = ["audioMuted": .bool(leg.audioMuted), "videoMuted": .bool(leg.videoMuted)]
-        var body: JSON = ["device": device(url), "correlationId": .string(leg.correlation)]
+        var body: JSON = ["device": device(leg.device), "correlationId": .string(leg.correlation)]
         if let roap {
             sdp["roapMessage"] = roap.json
             body["clientMediaPreferences"] = preferences

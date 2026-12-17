@@ -246,23 +246,25 @@ public final class WebexAPI: WebexBackend {
     }
 
     public func events() -> AsyncStream<WebexEvent> {
+        let services = services
         let mercury = MercuryClient(services: services, session: session, calls: calls)
         return AsyncStream { continuation in
             let task = Task {
-                do {
-                    try await mercury.run { event in
-                        continuation.yield(event)
-                    }
-                } catch {
-                    continuation.yield(.connection(.polling))
-                    while !Task.isCancelled {
+                while !Task.isCancelled {
+                    do { try await mercury.run { continuation.yield($0) } } catch {
+                        continuation.yield(.connection(.polling))
+                        await services.forgetDevice()
                         do { try await Task.sleep(for: .seconds(15)) } catch { break }
                         continuation.yield(.refresh)
                     }
                 }
                 continuation.finish()
             }
-            continuation.onTermination = { _ in task.cancel() }
+            let polling = Task { [calls] in await calls.poll() }
+            continuation.onTermination = { _ in
+                task.cancel()
+                polling.cancel()
+            }
         }
     }
 

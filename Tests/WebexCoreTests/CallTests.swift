@@ -6,16 +6,20 @@ import Testing
 private final class FakeEngine: CallMediaEngine {
     var log: [String] = []
     var captureError: CallMediaError?
+    var offerError: CallMediaError?
+    var captureDelay = Duration.zero
     var needsOffer = false
     var relay: CallRelay?
 
     func capture(video: Bool, muted: Bool) async throws -> Bool {
         if let captureError { throw captureError }
+        if captureDelay > .zero { try await Task.sleep(for: captureDelay) }
         log.append("capture")
         return video
     }
     func connect(relay: CallRelay?) async throws { self.relay = relay; log.append("connect") }
     func createOffer(restart: Bool, relay: CallRelay?) async throws -> String {
+        if let offerError { throw offerError }
         log.append(restart ? "restart" : "offer")
         return CallServer.sdp
     }
@@ -166,6 +170,17 @@ struct LocusTests {
         #expect(Locus(lobby).phase(direct: false, device: CallServer.device) == .lobby)
     }
 
+    @Test func theOnlyPartnerMayBeAPhone() {
+        var json = CallServer.locus(me: "IDLE", peer: "JOINED", type: "SIP_BRIDGE", alert: "FULL", creator: false)
+        var people = json.participants.array
+        people[1]["type"] = "SIP"
+        json["participants"] = .array(people)
+        #expect(Locus(json).isOneToOne)
+        #expect(Locus(json).callerName == "Elena")
+        json["participants"] = .array(people + [["identity": "room", "type": "RESOURCE_ROOM"]])
+        #expect(Locus(json).others.isEmpty)
+    }
+
     @Test func callEventsAreHints() throws {
         func signal(_ json: String) throws -> CallSignal? {
             try JSONDecoder().decode(MercuryClient.Frame.self, from: Data(json.utf8)).signal
@@ -189,7 +204,7 @@ struct LocusTests {
 
     @Test func requestBodies() throws {
         let device = CallServer.device
-        let leg = LocusClient.Leg(call: CallServer.call, correlation: "c", mediaId: "m", audioMuted: true, videoMuted: false)
+        let leg = LocusClient.Leg(call: CallServer.call, device: device, correlation: "c", mediaId: "m", audioMuted: true, videoMuted: false)
         let join = LocusClient.joinBody(device: device, correlation: "c", roap: .relayRequest)
         #expect(join.device == ["deviceType": "DESKTOP", "url": .string(device.absoluteString)])
         #expect(join.clientMediaPreferences == ["ipver": 0, "preferTranscoding": true])
@@ -197,10 +212,10 @@ struct LocusTests {
         let sdp = try #require(join.localMedias.array.first?.localSdp.string)
         #expect(try JSON(Data(sdp.utf8)) == ["roapMessage": RoapMessage.relayRequest.json])
 
-        let offer = LocusClient.mediaBody(leg, device: device, roap: RoapMessage(.offer, seq: 1, sdp: "s"), sequence: ["since": "1"])
+        let offer = LocusClient.mediaBody(leg, roap: RoapMessage(.offer, seq: 1, sdp: "s"), sequence: ["since": "1"])
         #expect(offer.fields["sequence"] == nil)
         #expect(offer.clientMediaPreferences != .null)
-        let mute = LocusClient.mediaBody(leg, device: device, roap: nil, sequence: ["since": "1"])
+        let mute = LocusClient.mediaBody(leg, roap: nil, sequence: ["since": "1"])
         #expect(mute.sequence == ["since": "1"])
         #expect(mute.respOnlySdp == true)
         #expect(mute.localMedias == [["mediaId": "m", "localSdp": #"{"audioMuted":true,"videoMuted":false}"#]])
@@ -429,7 +444,7 @@ struct NativeCallTests {
         await client.receive(.connected)
         await until("rings") { store.incomingCall != nil }
         store.acceptIncomingCall(video: true)
-        CallServer.change { $0.locus = CallServer.locus(peer: "JOINED", creator: false) }
+        CallServer.change { $0.joined = CallServer.locus(peer: "JOINED", creator: false) }
         store.attach(engine, to: try #require(store.activeCall?.id))
         await until("negotiates") { engine.log.last == "accept" }
         try media(.connected)
@@ -460,5 +475,189 @@ struct NativeCallTests {
         await until("asks to speak") {
             CallServer.requests.contains { $0.method == "PATCH" && $0.body == ["audio": ["muted": false]] }
         }
+    }
+
+    private func request(_ suffix: String, _ method: String = "PUT") -> Bool {
+        CallServer.requests.contains { $0.method == method && $0.path.hasSuffix(suffix) }
+    }
+
+    private func ring() async -> Task<Void, Never> {
+        CallServer.change { $0.locus = CallServer.locus(me: "IDLE", peer: "JOINED", alert: "FULL", creator: false) }
+        let updates = store.observeCalls(of: client)
+        await client.receive(.connected)
+        await until("rings") { store.incomingCall != nil }
+        return updates
+    }
+
+    private func answer() throws {
+        store.acceptIncomingCall(video: false)
+        store.attach(engine, to: try #require(store.activeCall?.id))
+    }
+
+    @Test func hangingUpDuringRegistrationRingsNobody() async throws {
+        CallServer.change { $0.slowRegistration = true }
+        let updates = try start(.person("elena@example.org"))
+        defer { updates.cancel() }
+        await until("captures") { engine.log.contains("capture") }
+        try await Task.sleep(for: .milliseconds(50))
+        store.endCall()
+        await store.leaveBeforeQuitting()
+        #expect(!CallServer.requests.contains { $0.method == "POST" })
+    }
+
+    @Test func quittingWaitsForAPendingLeave() async throws {
+        CallServer.change { $0.hangs = true }
+        let updates = try start(.person("elena@example.org"))
+        defer { updates.cancel() }
+        await until("joins") { request("/loci/call", "POST") }
+        store.endCall()
+        #expect(store.needsToLeaveCall)
+        await store.leaveBeforeQuitting()
+        #expect(request("/participant/me/leave"))
+        #expect(!store.needsToLeaveCall)
+    }
+
+    @Test func callsWithALostOrPartialJoinReplyAreLeft() async throws {
+        CallServer.change { $0.losesJoin = true }
+        let updates = try start(.person("elena@example.org"))
+        defer { updates.cancel() }
+        await until("fails") { store.activeCall?.phase.isOver == true }
+        await until("leaves") { request("/participant/me/leave") }
+
+        store.endCall()
+        CallServer.reset()
+        CallServer.change {
+            $0.failingReads = 1
+            $0.joinReply = ["locus": ["url": .string(CallServer.call.absoluteString), "self": ["id": "me"]]]
+        }
+        try start(.person("elena@example.org")).cancel()
+        await until("fails again") { store.activeCall?.phase.isOver == true }
+        await until("leaves again") { request("/participant/me/leave") }
+    }
+
+    @Test func failedReadsAreRepeated() async throws {
+        let updates = try start(.person("elena@example.org"))
+        defer { updates.cancel() }
+        await until("negotiates") { engine.log.last == "accept" }
+        CallServer.change { $0.failingReads = 1 }
+        await setPeer("DECLINED")
+        await until("notices the end") { store.activeCall?.phase == .ended("Elena declined the call") }
+    }
+
+    @Test func lobbyAdmissionKeepsTheMediaId() async throws {
+        CallServer.update { locus in
+            var own = locus["self"]
+            own["state"] = "IDLE"
+            own["devices"] = [["url": .string(CallServer.device.absoluteString), "intent": ["type": "WAIT"]]]
+            locus["self"] = own
+        }
+        CallServer.change { $0.joinReply = ["locus": $0.locus] }
+        let updates = try start(.meeting(address: "1@example.webex.com", page: nil))
+        defer { updates.cancel() }
+        await until("waits") { store.activeCall?.phase == .lobby }
+        await sendUpdate { $0 = CallServer.locus(type: "MEETING") }
+        await until("negotiates") { engine.log.last == "accept" }
+        let offer = try #require(CallServer.requests.first { $0.local.roapMessage.messageType == "OFFER" })
+        #expect(offer.body.localMedias.array.first?.mediaId == "media")
+    }
+
+    @Test func muteOnEntryIsShown() async throws {
+        CallServer.update { locus in
+            var own = locus["self"]
+            own["controls"] = ["audio": ["muted": true]]
+            locus["self"] = own
+        }
+        let updates = try start(.person("elena@example.org"))
+        defer { updates.cancel() }
+        await until("mutes") { store.activeCall?.isMuted == true && engine.log.contains("mute") }
+        #expect(store.activeCall?.notice == "The host muted you.")
+    }
+
+    @Test func stoppingAShareEndsTheCaptureAtOnce() async throws {
+        let updates = try start(.person("elena@example.org"))
+        defer { updates.cancel() }
+        await setPeer("JOINED")
+        await until("negotiates") { engine.log.last == "accept" }
+        try media(.connected)
+        try await Task.sleep(for: .milliseconds(50))
+        CallServer.change { $0.answer = { _ in try await Task.sleep(for: .milliseconds(400)); return CallServer.sdp } }
+        store.toggleScreenShare()
+        await until("offers") { engine.log.suffix(2) == ["share", "offer"] }
+        store.toggleScreenShare()
+        await until("stops") { engine.log.last == "unshare" }
+        #expect(engine.log.filter { $0 == "accept" }.count == 1)
+
+        store.toggleScreenShare()
+        await until("takes the floor") { CallServer.requests.contains { $0.body.floor.disposition == "GRANTED" } }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(store.activeCall?.isScreenSharing == true)
+        await sendUpdate { locus in
+            var share = locus.mediaShares.array[0]
+            share["floor"] = ["disposition": "RELEASED"]
+            locus["mediaShares"] = [share]
+        }
+        await until("follows the host") { store.activeCall?.isScreenSharing == false }
+        #expect(store.activeCall?.notice == "Your screen share was stopped.")
+        #expect(!CallServer.requests.contains { $0.body.floor.disposition == "RELEASED" })
+    }
+
+    @Test func failedMeetingMediaOpensThePage() async throws {
+        engine.offerError = .unavailable("no codec")
+        let page = try #require(URL(string: "https://example.webex.com/m/1"))
+        let updates = try start(.meeting(address: "1@example.webex.com", page: page))
+        defer { updates.cancel() }
+        await until("falls back") { store.activeCall?.webLink == page }
+        await until("leaves") { request("/participant/me/leave") }
+    }
+
+    @Test func answeringACallThatIsOverDoesNotStartANewOne() async throws {
+        let updates = await ring()
+        defer { updates.cancel() }
+        CallServer.update { $0["fullState"] = ["state": "INACTIVE", "type": "CALL"] }
+        try answer()
+        await until("ends") { store.activeCall?.phase == .ended("Call ended") }
+        #expect(!CallServer.requests.contains { $0.method == "POST" })
+        #expect(store.recentCalls.map(\.direction) == [.missed])
+    }
+
+    @Test func aCallThatCouldNotBeAnsweredRingsAgain() async throws {
+        let updates = await ring()
+        defer { updates.cancel() }
+        engine.captureError = .microphoneDenied
+        try answer()
+        await until("fails") { store.activeCall?.phase.isOver == true }
+        await until("rings again") { store.incomingCall != nil }
+        #expect(store.recentCalls.isEmpty)
+        #expect(store.incomingCall?.id != store.activeCall?.id)
+        #expect(!request("/participant/decline"))
+        engine.captureError = nil
+        engine.captureDelay = .milliseconds(300)
+        try answer()
+        store.endCall()
+        await until("declines") { request("/participant/decline") }
+        #expect(store.recentCalls.map(\.direction) == [.declined])
+    }
+
+    @Test func aSecondCallerWaitsForTheFirstCallToEnd() async throws {
+        let updates = try start(.person("elena@example.org"))
+        defer { updates.cancel() }
+        await until("rings") { store.activeCall?.phase == .ringing }
+        let url = try #require(URL(string: "\(CallServer.host)/loci/99999999-2222-3333-4444-555555555555"))
+        func call(_ peer: String) -> JSON {
+            var json = CallServer.locus(me: "IDLE", peer: peer, alert: "FULL", creator: false)
+            json["url"] = .string(url.absoluteString)
+            json["conversationUrl"] = nil
+            json["sequence"] = nil
+            return json
+        }
+        CallServer.change { $0.otherCalls[url.path] = call("JOINED") }
+        await client.receive(.changed(url, elements: []))
+        await until("mentions the caller") { store.activeCall?.notice == "Elena is calling." }
+        #expect(store.incomingCall == nil)
+        await setPeer("DECLINED")
+        await until("offers the waiting call") { store.incomingCall?.address == url }
+        CallServer.change { $0.otherCalls[url.path] = call("LEFT") }
+        await client.receive(.changed(url, elements: []))
+        await until("is missed") { store.recentCalls.first?.direction == .missed }
     }
 }

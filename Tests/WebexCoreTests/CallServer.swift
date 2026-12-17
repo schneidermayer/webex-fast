@@ -20,6 +20,14 @@ final class CallServer: URLProtocol, @unchecked Sendable {
         var relayOverSocket = false
         var rejectsJoin = false
         var hangs = false
+        /// The join works, but its reply never arrives.
+        var losesJoin = false
+        var joinReply: JSON?
+        /// The state of the call once it is joined.
+        var joined: JSON?
+        var failingReads = 0
+        var slowRegistration = false
+        var otherCalls: [String: JSON] = [:]
         var revision = 10
         var answer: @Sendable (String) async throws -> String = { _ in CallServer.sdp }
     }
@@ -94,7 +102,10 @@ final class CallServer: URLProtocol, @unchecked Sendable {
 
     override func startLoading() {
         Task { @Sendable in
-            let (status, body, headers) = await reply()
+            guard let (status, body, headers) = await reply() else {
+                client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+                return
+            }
             let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: headers)!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: (try? body.data) ?? Data())
@@ -102,7 +113,7 @@ final class CallServer: URLProtocol, @unchecked Sendable {
         }
     }
 
-    private func reply() async -> (Int, JSON, [String: String]) {
+    private func reply() async -> (Int, JSON, [String: String])? {
         let url = request.url!
         let body = (try? JSON(bodyData)) ?? .null
         let entry = Request(method: request.httpMethod ?? "", path: url.path, headers: request.allHTTPHeaderFields ?? [:], body: body)
@@ -111,6 +122,7 @@ final class CallServer: URLProtocol, @unchecked Sendable {
             return state
         }
         func answer(_ roap: JSON) -> JSON {
+            let state = Self.change { $0 }
             let sdp = String(decoding: (try? JSON.object(["roapMessage": roap]).data) ?? Data(), as: UTF8.self)
             return ["locus": state.locus, "mediaConnections": [["mediaId": "media", "type": "SDP", "remoteSdp": .string(sdp)]]]
         }
@@ -123,6 +135,7 @@ final class CallServer: URLProtocol, @unchecked Sendable {
             return (200, ["serviceLinks": ["locus": .string(Self.host), "wdm": "https://wdm-k.wbx2.com/wdm/api/v1",
                                            "conversation": "https://conv-k.wbx2.com/conversation/api/v1"]], [:])
         case (_, let path) where path.contains("/devices"):
+            if state.slowRegistration { try? await Task.sleep(for: .milliseconds(300)) }
             return (200, ["url": .string(Self.device.absoluteString), "webSocketUrl": "wss://mercury-k.wbx2.com/v1", "userId": "me"], [:])
         case ("GET", let path) where path.hasSuffix("/conversations/r1"):
             return (200, ["locusUrl": .string(Self.call.absoluteString)], [:])
@@ -130,6 +143,16 @@ final class CallServer: URLProtocol, @unchecked Sendable {
             return (200, ["loci": [state.locus], "locusUrls": []], [:])
         case ("POST", _):
             if state.hangs { try? await Task.sleep(for: .milliseconds(300)) }
+            if state.losesJoin {
+                Self.update { locus in
+                    var own = locus["self"]
+                    own["devices"] = [["url": .string(Self.device.absoluteString), "correlationId": body.correlationId]]
+                    locus["self"] = own
+                }
+                return nil
+            }
+            if let joined = state.joined { Self.change { $0.locus = joined } }
+            if let reply = state.joinReply { return (200, reply, [:]) }
             if state.rejectsJoin { return (423, ["errorCode": 2_423_005, "message": "Password required"], [:]) }
             return (200, state.relayOverSocket ? ["locus": state.locus] : answer(relay), ["X-Cisco-Part-Route-Token": "route"])
         case ("PUT", let path) where path.hasSuffix("/media"):
@@ -148,7 +171,13 @@ final class CallServer: URLProtocol, @unchecked Sendable {
                 locus["mediaShares"] = [share]
             }
             return (200, .null, [:])
+        case ("GET", let path) where state.otherCalls[path] != nil:
+            return (200, state.otherCalls[path]!, [:])
         case ("GET", Self.call.path):
+            if state.failingReads > 0 {
+                Self.change { $0.failingReads -= 1 }
+                return (500, .null, [:])
+            }
             return (200, state.locus, [:])
         default:
             return (200, .null, [:])

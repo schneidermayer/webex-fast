@@ -22,6 +22,7 @@ struct MercuryClient: Sendable {
                 try await listen(socket, keys: keys, connected: &connected, onEvent: onEvent)
             } catch {
                 await keys?.socket(connected: false)
+                await calls.receive(.disconnected)
                 try Task.checkCancellation()
                 failures = connected ? 1 : failures + 1
                 guard failures < 3 else { throw error }

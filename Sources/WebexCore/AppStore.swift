@@ -54,6 +54,10 @@ public final class AppStore {
     }
     @ObservationIgnored var ringTimeout: Task<Void, Never>?
     @ObservationIgnored var silencedCalls = Set<String>()
+    /// Calls that came in while another one was going on.
+    @ObservationIgnored var waitingCalls: [URL: CallSession] = [:]
+    /// Requests that end a call and must outlive it.
+    @ObservationIgnored var farewells: [UUID: Task<Void, Never>] = [:]
     public internal(set) var recentCalls: [RecentCall] = []
     public var isCallMinimized = false
 
@@ -190,6 +194,7 @@ public final class AppStore {
         errorBanner = nil
         startingCall = false
         activeCall = nil
+        waitingCalls = [:]
         incomingCall = nil
         isCallMinimized = false
         attachments = [:]
