@@ -66,10 +66,8 @@ extension AppStore {
 
         guard let page else { return nil }
         loaded.insert(roomId)
-        if selectedSpaceId == roomId && currentMessages.count <= Self.pageSize {
-            canLoadEarlier = page.count == Self.pageSize
-        }
         if selectedSpaceId == roomId {
+            if currentMessages.count <= Self.pageSize { canLoadEarlier = page.count == Self.pageSize }
             refreshDetails()
             Task { await sendReceipt() }
         }
@@ -79,8 +77,8 @@ extension AppStore {
         for message in previous where message.created > (oldest ?? .distantPast) && !ids.contains(message.id) {
             removeMessage(message.id, from: roomId)
         }
-        let old = Dictionary(uniqueKeysWithValues: previous.map { ($0.id, $0) })
-        cache.saveMessages(page.filter { old[$0.id] != $0 })
+        let known = Set(previous)
+        cache.saveMessages(page.filter { !known.contains($0) })
         if selectedSpaceId == roomId {
             let kept = currentMessages.filter { !ids.contains($0.id) }
             currentMessages = kept.isEmpty ? page : (kept + page).sorted { $0.created < $1.created }

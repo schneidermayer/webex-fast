@@ -52,10 +52,6 @@ public struct Person: Identifiable, Hashable, Sendable, Codable {
         self.status = status
         self.avatar = avatar?.scheme == "https" ? avatar : nil
     }
-
-    public var initials: String {
-        displayName.initials
-    }
 }
 
 public struct Team: Identifiable, Hashable, Sendable, Codable {
@@ -68,11 +64,11 @@ public struct Team: Identifiable, Hashable, Sendable, Codable {
     }
 }
 
-public enum SpaceKind: String, Sendable, Codable, CaseIterable {
+public enum SpaceKind: String, Sendable {
     case direct, group, channel
 }
 
-public struct Space: Identifiable, Hashable, Sendable, Codable {
+public struct Space: Identifiable, Hashable, Sendable {
     public let id: String
     public var title: String
     public var kind: SpaceKind
@@ -127,7 +123,7 @@ public struct Space: Identifiable, Hashable, Sendable, Codable {
     }
 }
 
-public struct Message: Identifiable, Hashable, Sendable, Codable {
+public struct Message: Identifiable, Hashable, Sendable {
     public let id: String
     public let roomId: String
     public let parentId: String?
@@ -210,11 +206,11 @@ public struct MeetingPlan: Sendable {
     }
 }
 
-public enum MeetingState: String, Sendable, Codable {
+public enum MeetingState: String, Sendable {
     case scheduled, inProgress, ended
 }
 
-public struct Meeting: Identifiable, Hashable, Sendable, Codable {
+public struct Meeting: Identifiable, Hashable, Sendable {
     public let id: String
     public var title: String
     public var start: Date
@@ -297,7 +293,7 @@ public struct RecentCall: Identifiable, Codable, Sendable {
     }
 }
 
-public struct CallParticipant: Identifiable, Hashable, Sendable, Codable {
+public struct CallParticipant: Identifiable, Hashable, Sendable {
     public let id: String
     public var name: String
     public var isSelf: Bool

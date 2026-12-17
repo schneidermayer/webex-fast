@@ -6,8 +6,8 @@ struct MercuryClient: Sendable {
     let calls: LocusClient
 
     func run(onEvent: @Sendable (WebexEvent) -> Void) async throws {
-        let device = try await services.device()
         let keys = try await services.keys()
+        let device = try await services.device()
         let url = device.socket.appending(queryItems: [
             URLQueryItem(name: "outboundWireFormat", value: "text"), URLQueryItem(name: "bufferStates", value: "true"),
             URLQueryItem(name: "aliasHttpStatus", value: "true"),
@@ -50,7 +50,7 @@ struct MercuryClient: Sendable {
             case .string(let text): Data(text.utf8)
             @unknown default: Data()
             }
-            guard let frame = try? JSONDecoder().decode(Frame.self, from: data) else { continue }
+            guard let frame = try? Frame(data) else { continue }
             if let id = frame.id {
                 if frame.type == "ping" {
                     try await socket.sendJSON(["type": "pong", "id": id])
@@ -75,27 +75,27 @@ struct MercuryClient: Sendable {
         }
     }
 
-    struct Frame: Decodable {
+    struct Frame {
         let id: String?
         let type: String?
-        let data: Payload?
+        let data: JSON
+        private var eventType: String { data.eventType.string ?? "" }
 
-        struct Payload: Decodable {
-            let eventType: String?
-            let activity: JSON?
-            let encryption: JSON?
-            let locusUrl, locus, stateElementsMessage, message, correlationId: JSON?
+        init(_ message: Data) throws {
+            let json = try JSON(message)
+            id = json.id.string
+            type = json.type.string
+            data = json["data"]
         }
 
         var encryptionMessages: [String]? {
-            guard data?.eventType == "encryption.kms_message" else { return nil }
-            return data?.encryption?.kmsMessages.array.compactMap(\.string)
+            eventType == "encryption.kms_message" ? data.encryption.kmsMessages.array.compactMap(\.string) : nil
         }
 
         // Mercury activity content can be encrypted. Fetch displayable messages from REST.
         var event: WebexEvent? {
-            guard data?.eventType?.hasPrefix("conversation.activity") == true,
-                  let activity = data?.activity, let room = activity.target.id.string else { return nil }
+            let activity = data.activity
+            guard eventType.hasPrefix("conversation.activity"), let room = activity.target.id.string else { return nil }
             let object = activity.object
             let kind = activity["parent"]["type"].string ?? object["parent"]["type"].string
             switch activity.verb.string {

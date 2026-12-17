@@ -38,7 +38,16 @@ private func physicalFootprintMB() -> Double {
 
 private func runBenchmark() throws {
     let clock = ContinuousClock()
-    let (spaces, messages) = DemoBackend.makeBenchmarkFixture()
+    let spaces = (0..<24).map {
+        Space(id: "s\($0)", title: "Space \($0)", kind: .group, lastActivity: .now.addingTimeInterval(Double(-$0 * 60)))
+    }
+    let messages = spaces.flatMap { space in
+        (0..<100).map {
+            Message(id: "\(space.id)-\($0)", roomId: space.id, personId: "u\($0 % 4)", personName: "User \($0 % 4)",
+                    personEmail: "u\($0 % 4)@example.com", text: "Benchmark message \($0) in \(space.title) latency footprint check",
+                    created: .now.addingTimeInterval(Double(($0 - 100) * 10)))
+        }
+    }
 
     let coldStart = clock.now
     let cache = try CacheStore()

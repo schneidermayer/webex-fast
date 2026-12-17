@@ -95,11 +95,12 @@ extension AppStore {
             loaded.remove(id)
             loadedMembers.remove(id)
             attachments[id] = nil
+            cache.deleteSpace(id: id)
             onRead?(id)
         }
         searchResults.removeAll { !seen.contains($0.roomId) }
         spaces = refreshed
-        cache.saveSpaces(spaces)
+        cache.saveSpaces(refreshed.filter { previous[$0.id] != $0 })
         if selectedSpace == nil {
             let next = section == .teams ? spaces.first { $0.kind == .channel } : matchingSpaces.first
             openRoom((next ?? spaces.first)?.id)
@@ -281,6 +282,6 @@ extension AppStore {
         }
         let index = spaces.firstIndex { $0.lastActivity < space.lastActivity } ?? spaces.endIndex
         spaces.insert(space, at: index)
-        cache.saveSpaces([space], replacingAll: false)
+        cache.saveSpaces([space])
     }
 }

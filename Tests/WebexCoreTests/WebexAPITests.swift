@@ -286,7 +286,7 @@ struct WebexAPITests {
         let person = try await api.me()
         #expect(person.displayName == "Hannes Schneidermayer")
         #expect(person.email == "hannes@inndevs.com")
-        #expect(person.initials == "HS")
+        #expect(person.displayName.initials == "HS")
         let rooms = try await api.listSpaces()
         #expect(rooms.map(\.kind) == [.direct, .group, .channel])
         let meetings = try await api.listMeetings()

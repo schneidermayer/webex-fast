@@ -7,7 +7,7 @@ extension WebexAPI {
             .appending(path: "conversations/\(roomId.webexResourceId)")
     }
 
-    public func info(roomId: String) async throws -> SpaceInfo {
+    public func info(roomId: String, withTitle: Bool) async throws -> SpaceInfo {
         let (room, _) = try await services.send("GET", conversation(roomId), query: [
             "uuidEntryFormat": "true", "personRefresh": "true", "activitiesLimit": "0",
             "participantAckFilter": "all", "includeParticipants": "true",
@@ -20,7 +20,7 @@ extension WebexAPI {
             info.people.append(Person(id: id, displayName: person.displayName.string ?? email, email: email))
             info.seen[id] = person.roomProperties.lastSeenActivityDate.date
         }
-        if let title = room.displayName.string {
+        if withTitle, let title = room.displayName.string {
             if let key = room.encryptionKeyUrl.string {
                 info.title = try? await services.keys().key(key).decrypt(title)
             } else {

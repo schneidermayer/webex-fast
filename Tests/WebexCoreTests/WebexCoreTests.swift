@@ -97,19 +97,18 @@ struct WebexCoreTests {
         #expect(reopened.searchMessages(query: "revised") == [message])
     }
 
-    @Test("Space changes preserve other rooms until a full refresh")
+    @Test("Spaces are saved and deleted one at a time")
     func incrementalSpaceUpdates() throws {
         let cache = try CacheStore()
-        let (spaces, _) = DemoBackend.makeBenchmarkFixture(spaceCount: 2, messagesPerSpace: 0)
-        cache.saveSpaces(spaces)
-        var updated = spaces[0]
+        cache.saveSpaces([Space(id: "a", title: "A", kind: .group), Space(id: "b", title: "B", kind: .group, lastActivity: .distantPast)])
+        var updated = cache.loadSpaces()[0]
         updated.unreadCount = 1
-        cache.saveSpaces([updated], replacingAll: false)
+        cache.saveSpaces([updated])
         #expect(cache.loadSpaces().map(\.unreadCount) == [1, 0])
         cache.setUnreadCount(0, roomId: updated.id)
         #expect(cache.loadSpaces().map(\.unreadCount) == [0, 0])
-        cache.saveSpaces([])
-        #expect(cache.loadSpaces().isEmpty)
+        cache.deleteSpace(id: "a")
+        #expect(cache.loadSpaces().map(\.id) == ["b"])
     }
 
     @MainActor
@@ -484,7 +483,7 @@ struct WebexCoreTests {
               "id":"activity","verb":"delete","target":{"id":"r1"},"object":{"id":"m1","content":"ciphertext"}
             }}}
             """.utf8)
-        let frame = try JSONDecoder().decode(MercuryClient.Frame.self, from: data)
+        let frame = try MercuryClient.Frame(data)
         guard case .activity(let room, _, let deleted) = frame.event else {
             Issue.record("Missing activity")
             return
@@ -499,7 +498,7 @@ struct WebexCoreTests {
         #expect(regional.webexCluster == "urn:TEAM:eu-central-1_k")
         #expect(regional.webexMessageId("m1").webexCluster == "urn:TEAM:eu-central-1_k")
         let post = Data(#"{"data":{"eventType":"conversation.activity","activity":{"id":"m2","verb":"post","target":{"id":"r1"}}}}"#.utf8)
-        let created = try JSONDecoder().decode(MercuryClient.Frame.self, from: post)
+        let created = try MercuryClient.Frame(post)
         guard case .activity("r1", "m2", nil) = created.event else {
             Issue.record("Missing message reference")
             return

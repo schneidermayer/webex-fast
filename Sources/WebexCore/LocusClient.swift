@@ -24,13 +24,13 @@ enum CallUpdate: Sendable {
 extension MercuryClient.Frame {
     /// Call events carry partial state, so they only tell which call to read again.
     var signal: CallSignal? {
-        guard let data, let type = data.eventType, type.hasPrefix("locus.") else { return nil }
+        guard let type = data.eventType.string, type.hasPrefix("locus.") else { return nil }
         if type == "locus.message.roap" {
-            guard let message = data.message.flatMap(RoapMessage.init), let id = data.correlationId?.string else { return nil }
+            guard let message = RoapMessage(data.message), let id = data.correlationId.string else { return nil }
             return .roap(message, correlation: id)
         }
-        let state = data.stateElementsMessage ?? .null
-        guard let url = data.locusUrl?.url ?? data.locus?["url"].url ?? state.locusUrl.url else { return nil }
+        let state = data.stateElementsMessage
+        guard let url = data.locusUrl.url ?? data.locus["url"].url ?? state.locusUrl.url else { return nil }
         return .changed(url, elements: state.locusStateElements.array)
     }
 }
@@ -137,7 +137,7 @@ actor LocusClient {
     }
 
     private func read(_ url: URL) async throws -> Locus {
-        let locus = Locus(try await send("GET", url).0)
+        let locus = Locus(try await send("GET", url))
         return locus.isComplete ? locus : latest[url] ?? locus
     }
 
@@ -159,10 +159,10 @@ actor LocusClient {
 
     /// Some of them may only carry their address.
     private func activeCalls() async throws -> [Locus] {
-        let list = try await send("GET", services.address(of: "locus").appending(path: "loci")).0
+        let list = try await send("GET", services.address(of: "locus").appending(path: "loci"))
         var calls = list.loci.array
         for cluster in list.remoteLocusClusterUrls.array.compactMap(\.url) {
-            calls += (try? await send("GET", cluster).0.loci.array) ?? []
+            calls += (try? await send("GET", cluster).loci.array) ?? []
         }
         let known = Set(calls.compactMap { $0["url"].string })
         calls += list.locusUrls.array.filter { !known.contains($0.string ?? "") }.map { ["url": $0] }
@@ -197,7 +197,7 @@ actor LocusClient {
         case .incoming(let call):
             url = call.appending(path: "participant")
         }
-        let json = try await send("POST", url, query: ["alternateRedirect": "true"], body: body).0
+        let json = try await send("POST", url, query: ["alternateRedirect": "true"], body: body)
         guard let address = json.locus["url"].url else { throw URLError(.badServerResponse) }
         var reply = Reply(json)
         if reply.locus == nil {
@@ -226,7 +226,7 @@ actor LocusClient {
     private func spaceMeeting(_ id: String) async throws -> JSON {
         let base = try await services.address(of: "conversation", cluster: id.webexCluster)
         let space = try await send("GET", base.appending(path: "conversations/\(id.webexResourceId)"),
-                                   query: ["activitiesLimit": "0", "includeParticipants": "true"]).0
+                                   query: ["activitiesLimit": "0", "includeParticipants": "true"])
         let people = space.participants.items.array.map { ["email": $0.emailAddress, "ciUserUuid": $0.entryUUID] as JSON }
         return try await meeting("v2/meetings/spaceInstant", [
             "title": space.displayName, "spaceUrl": space["url"], "keyUrl": space.encryptionKeyUrl,
@@ -235,22 +235,24 @@ actor LocusClient {
     }
 
     private func meeting(_ path: String, _ body: JSON) async throws -> JSON {
-        try await send("POST", services.meetingSite().appending(path: "wbxappapi/\(path)"), body: body).0
+        try await send("POST", services.meetingSite().appending(path: "wbxappapi/\(path)"), body: body)
     }
 
     func alert(_ call: URL) async {
         guard let device = try? await device() else { return }
-        _ = try? await update(call, "participant/alert", Self.alertBody(device: device))
+        _ = try? await update(call, "participant/alert", [
+            "device": Self.device(device), "correlationId": .string(UUID().uuidString.lowercased()),
+        ])
     }
 
     func decline(_ call: URL) async {
         guard let device = try? await device() else { return }
-        _ = try? await update(call, "participant/decline", Self.declineBody(device: device))
+        _ = try? await update(call, "participant/decline", ["device": Self.device(device)])
     }
 
     func leave(_ leg: Leg, as participant: String?) async {
         defer { latest[leg.call] = nil }
-        let body = Self.leaveBody(device: leg.device, correlation: leg.correlation)
+        let body: JSON = ["device": Self.device(leg.device), "usingResource": nil, "correlationId": .string(leg.correlation)]
         for pause in [0, 1, 2, 4] {
             try? await Task.sleep(for: .seconds(pause))
             do {
@@ -290,7 +292,7 @@ actor LocusClient {
             guard let locus = latest[leg.call], let me = locus.me["url"].url else { break }
             let body = Self.mediaBody(leg, roap: roap, sequence: locus.json.sequence)
             do {
-                let reply = Reply(try await send("PUT", me.appending(path: "media"), body: body).0)
+                let reply = Reply(try await send("PUT", me.appending(path: "media"), body: body))
                 if let locus = reply.locus { publish(locus, at: leg.call) }
                 return reply
             } catch let error as WebexServices.Failure where [403, 409].contains(error.status) && attempt < 2 {
@@ -318,15 +320,15 @@ actor LocusClient {
     }
 
     @discardableResult
-    private func send(_ method: String, _ url: URL, query: [String: String] = [:],
-                      body: JSON? = nil) async throws -> (JSON, HTTPURLResponse) {
+    private func send(_ method: String, _ url: URL, query: [String: String] = [:], body: JSON? = nil) async throws -> JSON {
         let header = "X-Cisco-Part-Route-Token"
         let route = Self.callId(url).flatMap { routes[$0] }
-        let reply = try await services.send(method, url, query: query, body: body, headers: route.map { [header: $0] } ?? [:])
-        if let token = reply.1.value(forHTTPHeaderField: header), let id = Self.callId(reply.0.locus["url"].url ?? url) {
+        let (json, response) = try await services.send(method, url, query: query, body: body,
+                                                       headers: route.map { [header: $0] } ?? [:])
+        if let token = response.value(forHTTPHeaderField: header), let id = Self.callId(json.locus["url"].url ?? url) {
             routes[id] = token == "null" ? nil : token
         }
-        return reply
+        return json
     }
 
     static func callId(_ url: URL) -> String? {
@@ -366,16 +368,6 @@ actor LocusClient {
         }
         body["localMedias"] = [["mediaId": .string(leg.mediaId), "localSdp": local(sdp)]]
         return body
-    }
-
-    static func alertBody(device url: URL) -> JSON {
-        ["device": device(url), "correlationId": .string(UUID().uuidString.lowercased())]
-    }
-
-    static func declineBody(device url: URL) -> JSON { ["device": device(url)] }
-
-    static func leaveBody(device url: URL, correlation: String) -> JSON {
-        ["device": device(url), "usingResource": nil, "correlationId": .string(correlation)]
     }
 
     static func floorBody(granted: Bool, me: URL, device url: URL) -> JSON {

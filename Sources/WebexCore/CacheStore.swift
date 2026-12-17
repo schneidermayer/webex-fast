@@ -20,11 +20,8 @@ public final class CacheStore: @unchecked Sendable {
             db = nil
             throw WebexError.sqlite(msg)
         }
-        if path != ":memory:" {
-            try exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")
-        }
         // REPLACE must fire the delete trigger for the previous message.
-        try exec("PRAGMA recursive_triggers=ON;")
+        try exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA recursive_triggers=ON;")
         try exec("""
             CREATE TABLE IF NOT EXISTS teams (
                 id TEXT PRIMARY KEY,
@@ -143,26 +140,27 @@ public final class CacheStore: @unchecked Sendable {
         announcement_only, public_description, members_json
         """
 
-    public func saveSpaces(_ spaces: [Space], replacingAll: Bool = true) {
+    public func saveSpaces(_ spaces: [Space]) {
         let sql = """
             INSERT OR REPLACE INTO spaces (\(Self.spaceColumns))
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """
-        save(spaces, clearing: replacingAll ? "spaces" : nil, sql: sql) { stmt, space in
+        save(spaces, sql: sql) { stmt, space in
             bind(stmt, 1, space.id)
             bind(stmt, 2, space.title)
             bind(stmt, 3, space.kind.rawValue)
             bind(stmt, 4, space.teamId)
-            sqlite3_bind_double(stmt, 5, space.lastActivity.timeIntervalSince1970)
+            bind(stmt, 5, space.lastActivity)
             sqlite3_bind_int(stmt, 6, Int32(space.unreadCount))
             sqlite3_bind_int(stmt, 7, space.isLocked ? 1 : 0)
             sqlite3_bind_int(stmt, 8, space.isReadOnly ? 1 : 0)
             sqlite3_bind_int(stmt, 9, space.isAnnouncementOnly ? 1 : 0)
             bind(stmt, 10, space.publicDescription)
-            let members = try encoder.encode(space.members)
-            bind(stmt, 11, String(decoding: members, as: UTF8.self))
+            bind(stmt, 11, try json(space.members))
         }
     }
+
+    func deleteSpace(id: String) { executeBound("DELETE FROM spaces WHERE id = ?", id) }
 
     func setUnreadCount(_ count: Int, roomId: String) {
         executeBound("UPDATE spaces SET unread_count = ? WHERE id = ?", String(count), roomId)
@@ -171,19 +169,18 @@ public final class CacheStore: @unchecked Sendable {
     public func loadSpaces() -> [Space] {
         let sql = "SELECT \(Self.spaceColumns) FROM spaces ORDER BY last_activity DESC"
         return rows(sql) { stmt in
-            let members = Data(colText(stmt, 10).utf8)
-            return Space(
+            Space(
                 id: colText(stmt, 0),
                 title: colText(stmt, 1),
                 kind: SpaceKind(rawValue: colText(stmt, 2)) ?? .group,
                 teamId: colOptionalText(stmt, 3),
-                lastActivity: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 4)),
+                lastActivity: colDate(stmt, 4),
                 unreadCount: Int(sqlite3_column_int(stmt, 5)),
                 isLocked: sqlite3_column_int(stmt, 6) != 0,
                 isReadOnly: sqlite3_column_int(stmt, 7) != 0,
                 isAnnouncementOnly: sqlite3_column_int(stmt, 8) != 0,
                 publicDescription: colOptionalText(stmt, 9),
-                members: (try? decoder.decode([Person].self, from: members)) ?? []
+                members: colJSON(stmt, 10) ?? []
             )
         }
     }
@@ -203,13 +200,9 @@ public final class CacheStore: @unchecked Sendable {
             bind(stmt, 5, message.personName)
             bind(stmt, 6, message.personEmail)
             bind(stmt, 7, message.text)
-            bind(stmt, 8, message.files.isEmpty ? nil : try String(decoding: encoder.encode(message.files), as: UTF8.self))
-            sqlite3_bind_double(stmt, 9, message.created.timeIntervalSince1970)
-            if let updated = message.updated {
-                sqlite3_bind_double(stmt, 10, updated.timeIntervalSince1970)
-            } else {
-                sqlite3_bind_null(stmt, 10)
-            }
+            bind(stmt, 8, message.files.isEmpty ? nil : try json(message.files))
+            bind(stmt, 9, message.created)
+            bind(stmt, 10, message.updated)
         }
     }
 
@@ -229,7 +222,7 @@ public final class CacheStore: @unchecked Sendable {
         let page = rows(sql, bind: { stmt in
             bind(stmt, 1, roomId)
             if let pivot {
-                sqlite3_bind_double(stmt, 2, pivot.created.timeIntervalSince1970)
+                bind(stmt, 2, pivot.created)
                 bind(stmt, 3, pivot.id)
             }
             sqlite3_bind_int64(stmt, 4, Int64(limit))
@@ -238,14 +231,14 @@ public final class CacheStore: @unchecked Sendable {
     }
 
     func record(_ call: RecentCall) {
-        guard let data = try? JSONEncoder().encode(call) else { return }
-        executeBound("INSERT OR REPLACE INTO calls VALUES (?, ?)", call.id, String(decoding: data, as: UTF8.self))
+        save([call], sql: "INSERT OR REPLACE INTO calls VALUES (?, ?)") { stmt, call in
+            bind(stmt, 1, call.id)
+            bind(stmt, 2, try json(call))
+        }
     }
 
     func recentCalls() -> [RecentCall] {
-        rows("SELECT payload FROM calls ORDER BY rowid DESC") {
-            try? decoder.decode(RecentCall.self, from: Data(colText($0, 0).utf8))
-        }.compactMap(\.self)
+        rows("SELECT payload FROM calls ORDER BY rowid DESC") { colJSON($0, 0) as RecentCall? }.compactMap(\.self)
     }
 
     func clearCalls() { executeBound("DELETE FROM calls") }
@@ -253,13 +246,13 @@ public final class CacheStore: @unchecked Sendable {
     func savePeople(_ people: [Person]) {
         save(people, sql: "INSERT OR REPLACE INTO people VALUES (?, ?)") { stmt, person in
             bind(stmt, 1, person.id)
-            bind(stmt, 2, String(decoding: try encoder.encode(person), as: UTF8.self))
+            bind(stmt, 2, try json(person))
         }
     }
 
     func loadPeople() -> [String: Person] {
-        let people = rows("SELECT payload FROM people") { try? decoder.decode(Person.self, from: Data(colText($0, 0).utf8)) }
-        return Dictionary(people.compactMap { $0 }.map { ($0.id, $0) }) { $1 }
+        let people = rows("SELECT payload FROM people") { colJSON($0, 0) as Person? }.compactMap(\.self)
+        return Dictionary(uniqueKeysWithValues: people.map { ($0.id, $0) })
     }
 
     func marks(_ kind: String) -> Set<String> {
@@ -337,9 +330,9 @@ public final class CacheStore: @unchecked Sendable {
             personName: colText(stmt, 4),
             personEmail: colText(stmt, 5),
             text: colText(stmt, 6),
-            files: colOptionalText(stmt, 7).flatMap { try? decoder.decode([URL].self, from: Data($0.utf8)) } ?? [],
-            created: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 8)),
-            updated: sqlite3_column_type(stmt, 9) == SQLITE_NULL ? nil : Date(timeIntervalSince1970: sqlite3_column_double(stmt, 9))
+            files: colJSON(stmt, 7) ?? [],
+            created: colDate(stmt, 8),
+            updated: sqlite3_column_type(stmt, 9) == SQLITE_NULL ? nil : colDate(stmt, 9)
         )
     }
 
@@ -351,8 +344,8 @@ public final class CacheStore: @unchecked Sendable {
         save(meetings, clearing: "meetings", sql: sql) { stmt, meeting in
             bind(stmt, 1, meeting.id)
             bind(stmt, 2, meeting.title)
-            sqlite3_bind_double(stmt, 3, meeting.start.timeIntervalSince1970)
-            sqlite3_bind_double(stmt, 4, meeting.end.timeIntervalSince1970)
+            bind(stmt, 3, meeting.start)
+            bind(stmt, 4, meeting.end)
             bind(stmt, 5, meeting.hostName)
             bind(stmt, 6, meeting.webLink?.absoluteString)
             bind(stmt, 7, meeting.sipAddress)
@@ -371,8 +364,8 @@ public final class CacheStore: @unchecked Sendable {
             Meeting(
                 id: colText(stmt, 0),
                 title: colText(stmt, 1),
-                start: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 2)),
-                end: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 3)),
+                start: colDate(stmt, 2),
+                end: colDate(stmt, 3),
                 hostName: colText(stmt, 4),
                 webLink: colOptionalText(stmt, 5).flatMap(URL.init(string:)),
                 sipAddress: colOptionalText(stmt, 6),
@@ -464,11 +457,27 @@ public final class CacheStore: @unchecked Sendable {
         sqlite3_bind_text(stmt, index, value, -1, sqliteTransient)
     }
 
+    private func bind(_ stmt: OpaquePointer, _ index: Int32, _ date: Date?) {
+        if let date { sqlite3_bind_double(stmt, index, date.timeIntervalSince1970) } else { sqlite3_bind_null(stmt, index) }
+    }
+
+    private func json(_ value: some Encodable) throws -> String {
+        String(decoding: try encoder.encode(value), as: UTF8.self)
+    }
+
     private func colText(_ stmt: OpaquePointer, _ index: Int32) -> String {
         colOptionalText(stmt, index) ?? ""
     }
 
     private func colOptionalText(_ stmt: OpaquePointer, _ index: Int32) -> String? {
         sqlite3_column_text(stmt, index).map { String(cString: $0) }
+    }
+
+    private func colDate(_ stmt: OpaquePointer, _ index: Int32) -> Date {
+        Date(timeIntervalSince1970: sqlite3_column_double(stmt, index))
+    }
+
+    private func colJSON<T: Decodable>(_ stmt: OpaquePointer, _ index: Int32) -> T? {
+        colOptionalText(stmt, index).flatMap { try? decoder.decode(T.self, from: Data($0.utf8)) }
     }
 }

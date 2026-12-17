@@ -3,7 +3,7 @@ import Testing
 @testable import WebexCore
 
 struct WebexLoginTests {
-    let login = WebexLogin(slotState: "slot-state")
+    let login = WebexLogin(slotState: "slot-state", state: "test-state", verifier: "test-verifier")
 
     @Test func browserRequestUsesOfficialHelperFlow() throws {
         let url = login.authorizationURL
@@ -50,15 +50,13 @@ struct WebexLoginTests {
     }
 
     @Test func concurrentRefreshSharesOneResult() async throws {
-        let saved = WebexSession(id: UUID(), clientID: "id", secret: "secret", access: "old",
-                                 refresh: "refresh", expires: .distantPast)
+        let saved = WebexSession(id: UUID(), access: "old", refresh: "refresh", expires: .distantPast)
         let restored = try #require(WebexSession.decode(try saved.stored))
         #expect(restored.id == saved.id)
         #expect(WebexSession.decode("manual-token") == nil)
         let tokens = SessionTokens(restored) { previous in
             try await Task.sleep(for: .milliseconds(10))
-            return WebexSession(id: previous.id, clientID: previous.clientID, secret: previous.secret,
-                                access: UUID().uuidString, refresh: "rotated", expires: .distantFuture)
+            return WebexSession(id: previous.id, access: UUID().uuidString, refresh: "rotated", expires: .distantFuture)
         }
         async let first = tokens.access()
         async let second = tokens.access()

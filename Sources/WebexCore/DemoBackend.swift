@@ -124,7 +124,7 @@ public actor DemoBackend: WebexBackend {
         (teammates + [currentUser]).filter { ids.contains($0.id) }
     }
 
-    public func info(roomId: String) -> SpaceInfo {
+    public func info(roomId: String, withTitle: Bool) -> SpaceInfo {
         let people = members(roomId: roomId)
         let last = messages[roomId]?.last?.created ?? .now
         return SpaceInfo(people: people, seen: Dictionary(uniqueKeysWithValues: people.filter { $0.id != currentUser.id }.map { ($0.id, last) }))
@@ -143,25 +143,12 @@ public actor DemoBackend: WebexBackend {
     }
 
     public func react(with name: String, to message: Message, by person: Person) -> String {
-        var list = reactions[message.id] ?? []
-        let index = list.firstIndex { $0.name == name } ?? list.endIndex
-        if index == list.endIndex { list.append(Reaction(name: name, count: 0, people: [])) }
-        list[index].count += 1
-        list[index].people.append(person.id)
-        list[index].ownId = name
-        reactions[message.id] = list
+        reactions[message.id, default: []].set(name, by: person.id, ownId: name)
         return name
     }
 
     public func removeReaction(_ id: String, from message: Message, by person: Person) {
-        reactions[message.id] = reactions[message.id]?.compactMap { reaction in
-            var reaction = reaction
-            guard reaction.ownId == id else { return reaction }
-            reaction.ownId = nil
-            reaction.count -= 1
-            reaction.people.removeAll { $0 == person.id }
-            return reaction.count == 0 ? nil : reaction
-        }
+        reactions[message.id]?.set(id, by: person.id, ownId: nil)
     }
 
     public func acknowledge(_ message: Message, by person: Person) {}
@@ -381,30 +368,18 @@ public actor DemoBackend: WebexBackend {
         eventsChannel.stream
     }
 
-    public func injectIncomingMessage(roomId: String? = nil, text: String? = nil) {
-        let targetId = roomId ?? spaces.first?.id ?? "dm-elena"
-        guard let sender = members(roomId: targetId).first(where: { $0.id != currentUser.id }) ?? teammates.first else { return }
-        let msg = Message(
-            id: "m-in-\(UUID().uuidString.prefix(8))",
-            roomId: targetId,
-            personId: sender.id,
-            personName: sender.displayName,
-            personEmail: sender.email,
-            text: text ?? "I’ve updated the invitation. Does that time work for you?"
-        )
-        append(msg)
-        eventsChannel.continuation.yield(.messageReceived(msg))
+    public func injectIncomingMessage(roomId: String, text: String = "I’ve updated the invitation. Does that time work for you?") {
+        guard let sender = members(roomId: roomId).first(where: { $0.id != currentUser.id }) ?? teammates.first else { return }
+        let message = Message(id: "m-in-\(UUID().uuidString.prefix(8))", roomId: roomId, personId: sender.id,
+                              personName: sender.displayName, personEmail: sender.email, text: text)
+        append(message)
+        eventsChannel.continuation.yield(.messageReceived(message))
     }
 
-    public func simulateIncomingCall(video: Bool = true) {
+    public func simulateIncomingCall() {
         guard let caller = teammates.first else { return }
-        let call = CallSession(
-            title: caller.displayName,
-            spaceId: "dm-elena",
-            kind: video ? .video : .audio,
-            participants: participants([caller], video: video),
-            isVideoOn: video
-        )
+        let call = CallSession(title: caller.displayName, spaceId: "dm-elena", kind: .video,
+                               participants: participants([caller], video: true), isVideoOn: true)
         eventsChannel.continuation.yield(.incomingCall(call))
     }
 
@@ -413,32 +388,5 @@ public actor DemoBackend: WebexBackend {
         if let index = spaces.firstIndex(where: { $0.id == message.roomId }) {
             spaces[index].lastActivity = message.created
         }
-    }
-
-    public static func makeBenchmarkFixture(spaceCount: Int = 24, messagesPerSpace: Int = 100) -> ([Space], [Message]) {
-        let now = Date.now
-        var spaces: [Space] = []
-        var msgs: [Message] = []
-        spaces.reserveCapacity(spaceCount)
-        msgs.reserveCapacity(spaceCount * messagesPerSpace)
-
-        let kinds = SpaceKind.allCases
-        for s in 0..<spaceCount {
-            let sid = "bench-s-\(s)"
-            let kind = kinds[s % kinds.count]
-            spaces.append(Space(id: sid, title: "Space \(s)", kind: kind, lastActivity: now.addingTimeInterval(Double(-s * 60))))
-            for m in 0..<messagesPerSpace {
-                msgs.append(Message(
-                    id: "bench-m-\(s)-\(m)",
-                    roomId: sid,
-                    personId: "u-\(m % 4)",
-                    personName: "User \(m % 4)",
-                    personEmail: "u\(m % 4)@example.com",
-                    text: "Benchmark message \(m) in space \(s) latency footprint check",
-                    created: now.addingTimeInterval(Double(-((messagesPerSpace - m) * 10)))
-                ))
-            }
-        }
-        return (spaces, msgs)
     }
 }

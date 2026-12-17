@@ -2,7 +2,7 @@ import Foundation
 
 /// Loosely typed JSON for Webex services without a published schema.
 @dynamicMemberLookup
-enum JSON: Codable, Equatable, Sendable {
+enum JSON: Encodable, Equatable, Sendable {
     case object([String: JSON])
     case array([JSON])
     case string(String)
@@ -11,18 +11,23 @@ enum JSON: Codable, Equatable, Sendable {
     case bool(Bool)
     case null
 
-    init(from decoder: Decoder) throws {
-        let value = try decoder.singleValueContainer()
-        if value.decodeNil() { self = .null }
-        else if let bool = try? value.decode(Bool.self) { self = .bool(bool) }
-        else if let int = try? value.decode(Int.self) { self = .int(int) }
-        else if let double = try? value.decode(Double.self) { self = .double(double) }
-        else if let string = try? value.decode(String.self) { self = .string(string) }
-        else if let array = try? value.decode([JSON].self) { self = .array(array) }
-        else { self = .object(try value.decode([String: JSON].self)) }
+    /// Several times faster than `JSONDecoder`, which would have to guess each type.
+    init(_ data: Data) throws {
+        self.init(try JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed))
     }
 
-    init(_ data: Data) throws { self = try JSONDecoder().decode(JSON.self, from: data) }
+    private init(_ value: Any) {
+        switch value {
+        case let string as String: self = .string(string)
+        case let object as [String: Any]: self = .object(object.mapValues(JSON.init(_:)))
+        case let array as [Any]: self = .array(array.map(JSON.init(_:)))
+        case let number as NSNumber:
+            if CFGetTypeID(number) == CFBooleanGetTypeID() { self = .bool(number.boolValue) }
+            else if let int = number as? Int { self = .int(int) }
+            else { self = .double(number.doubleValue) }
+        default: self = .null
+        }
+    }
 
     func encode(to encoder: Encoder) throws {
         var value = encoder.singleValueContainer()

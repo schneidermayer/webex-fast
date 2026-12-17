@@ -6,7 +6,7 @@ import Testing
 @Suite struct DetailsTests {
     private func event(_ activity: String) throws -> WebexEvent? {
         let frame = #"{"data":{"eventType":"conversation.activity","activity":\#(activity)}}"#
-        return try JSONDecoder().decode(MercuryClient.Frame.self, from: Data(frame.utf8)).event
+        return try MercuryClient.Frame(Data(frame.utf8)).event
     }
 
     @Test func reactionsAndReceiptsAreNotMessages() throws {
@@ -76,7 +76,7 @@ import Testing
         await store.toggleReaction("heart", on: message)
         store.merge([message.id: MessageDetails(reactions: [Reaction(name: "🚀", count: 1, people: ["u-elena"])])])
         #expect(store.details[message.id]?.reactions.map(\.name) == ["🚀", "heart"])
-        let found = try await DemoBackend().details(roomId: message.roomId, from: .distantPast)
+        let found = await DemoBackend().details(roomId: message.roomId, from: .distantPast)
         #expect(found["m-e6"]?.reactions.first?.emoji == "👍")
         #expect(Reaction.name(for: "👍") == "thumbsup")
         #expect(Reaction.name(for: "🚀") == "🚀")

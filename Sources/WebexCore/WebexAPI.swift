@@ -1,42 +1,36 @@
 import Foundation
 
 public final class WebexAPI: WebexBackend {
-    public static let defaultBaseURL = URL(string: "https://webexapis.com/v1")!
+    private static let baseURL = URL(string: "https://webexapis.com/v1")!
 
     let token: String
-    private let tokens: SessionTokens?
     let cacheKey: String
-
-    init(login: WebexSession) {
-        token = login.access
-        cacheKey = login.id.uuidString
-        tokens = SessionTokens(login)
-        baseURL = Self.defaultBaseURL
-        session = URLSession(configuration: .ephemeral)
-        services = WebexServices(session: session) { [tokens] in try await tokens!.access() }
-        calls = LocusClient(services: services)
-    }
-
-    private func authorized(_ request: URLRequest) async throws -> URLRequest {
-        guard let tokens else { return request }
-        var request = request
-        request.setValue("Bearer \(try await tokens.access())", forHTTPHeaderField: "Authorization")
-        return request
-    }
-
-    private let baseURL: URL
     private let session: URLSession
     let services: WebexServices
     let calls: LocusClient
 
-    public init(token: String, baseURL: URL = defaultBaseURL, session: URLSession = URLSession(configuration: .ephemeral)) {
+    convenience init(login: WebexSession) {
+        let tokens = SessionTokens(login)
+        self.init(token: login.access, cacheKey: login.id.uuidString, session: .uncached) { try await tokens.access() }
+    }
+
+    public convenience init(token: String, session: URLSession = .uncached) {
+        self.init(token: token, cacheKey: token, session: session) { token }
+    }
+
+    private init(token: String, cacheKey: String, session: URLSession,
+                 access: @escaping @Sendable () async throws -> String) {
         self.token = token
-        tokens = nil
-        cacheKey = token
-        self.baseURL = baseURL
+        self.cacheKey = cacheKey
         self.session = session
-        services = WebexServices(session: session) { token }
+        services = WebexServices(session: session, access: access)
         calls = LocusClient(services: services)
+    }
+
+    private func authorized(_ request: URLRequest) async throws -> URLRequest {
+        var request = request
+        request.setValue("Bearer \(try await services.access())", forHTTPHeaderField: "Authorization")
+        return request
     }
 
     public func me() async throws -> Person {
@@ -150,13 +144,11 @@ public final class WebexAPI: WebexBackend {
     }
 
     public func download(_ url: URL) async throws -> Download {
-        guard url.scheme == "https", url.host == baseURL.host, url.port == baseURL.port,
+        guard url.scheme == "https", url.host == Self.baseURL.host, url.port == nil,
               url.path.hasPrefix("/v1/contents/") else {
             throw WebexError.invalidInput("Invalid Webex attachment address.")
         }
-        var request = URLRequest(url: url)
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let (data, http) = try await send(request)
+        let (data, http) = try await send(URLRequest(url: url))
         let name = http.suggestedFilename ?? "Attachment"
         // Foundation reads raw UTF-8 file names as Latin-1.
         let repaired = name.data(using: .isoLatin1).flatMap { String(data: $0, encoding: .utf8) }
@@ -287,7 +279,7 @@ public final class WebexAPI: WebexBackend {
         query: [String: String] = [:],
         body: [String: Any]? = nil
     ) throws -> URLRequest {
-        var comps = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)
+        var comps = URLComponents(url: Self.baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)
         if !query.isEmpty {
             comps?.queryItems = query.sorted(by: { $0.key < $1.key }).map { URLQueryItem(name: $0.key, value: $0.value) }
             if let encoded = comps?.percentEncodedQuery, encoded.contains("+") {
@@ -297,7 +289,6 @@ public final class WebexAPI: WebexBackend {
         guard let url = comps?.url else { throw WebexError.invalidInput("Invalid URL path: \(path)") }
         var req = URLRequest(url: url)
         req.httpMethod = method
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         if let body {
             req.setValue(method == "PATCH" ? "application/json-patch+json" : "application/json", forHTTPHeaderField: "Content-Type")
@@ -352,6 +343,15 @@ public final class WebexAPI: WebexBackend {
             throw WebexError.httpStatus(http.statusCode, reason ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode))
         }
         return http
+    }
+}
+
+extension URLSession {
+    /// Keeps no cookies and no copies of replies.
+    public static var uncached: URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        return URLSession(configuration: configuration)
     }
 }
 

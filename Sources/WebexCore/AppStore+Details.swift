@@ -101,17 +101,19 @@ extension AppStore {
     }
 
     private func loadInfo(_ roomId: String) async {
-        guard let info = await quietly({ try await $0.info(roomId: roomId) }),
+        let untitled = spaces.first { $0.id == roomId }?.title == Space.untitled
+        guard let info = await quietly({ try await $0.info(roomId: roomId, withTitle: untitled) }),
               var space = spaces.first(where: { $0.id == roomId }) else { return }
         informed.insert(roomId)
-        seen[roomId] = (seen[roomId] ?? [:]).merging(info.seen, uniquingKeysWith: max)
+        let read = (seen[roomId] ?? [:]).merging(info.seen, uniquingKeysWith: max)
+        if seen[roomId] != read { seen[roomId] = read }
         if pictures[roomId] != info.picture { pictures[roomId] = info.picture }
         remember(info.people.filter { $0.id != me.id && people[$0.id] == nil })
         // Only the public API knows moderators and membership ids, so loaded members must come from there.
         let joined = Set(space.members.map(\.id)) != Set(info.people.map(\.id))
         let reload = joined && loadedMembers.contains(roomId)
         if joined && !reload { space.members = info.people }
-        if space.title == Space.untitled, let title = info.title, !title.isEmpty { space.title = title }
+        if untitled, let title = info.title, !title.isEmpty { space.title = title }
         upsertSpace(space)
         // Read elsewhere, for example on the phone.
         if let read = info.seen[me.id], !space.lastActivity.isAfter(read), !keptUnread.contains(roomId) { markRead(roomId) }

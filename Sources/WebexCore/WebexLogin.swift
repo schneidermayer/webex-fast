@@ -9,21 +9,9 @@ public struct WebexLogin: Sendable {
     private static let deviceID = "6df58e7269db64bdc4c9297ccd7257f6ad7bc0d0bbd1ff827edcb3eddf0441e3"
     private static let helper = "https://oauth-helper-k.wbx2.com/helperservice/v1/actions/"
     private static let scopes = "Identity:Config Identity:Organization Identity:SCIM bc-sp-standard:user cloudMeetings:cmr identity:things_read identity:things_rw identity:tokens_rw meeting:login meeting:recordings_read meeting:schedules_read spark:all spark:calendar_read spark:calls_read spark:calls_write spark:e2ei spark:hotdesking_sessions_read spark:hotdesking_sessions_write webex-squared:draft_create webex-squared:get_meeting webex-squared:reminder webexsquare:create_locus webexsquare:get_conversation"
-    private let slotState: String
-    private let state: String
+    let slotState: String
+    let state: String
     let verifier: String
-
-    public init() {
-        slotState = ""
-        state = ""
-        verifier = ""
-    }
-
-    init(slotState: String, state: String = "test-state", verifier: String = "test-verifier") {
-        self.slotState = slotState
-        self.state = state
-        self.verifier = verifier
-    }
 
     public static func begin() async throws -> Self {
         struct Slot: Decodable {
@@ -46,9 +34,7 @@ public struct WebexLogin: Sendable {
     }
 
     public var authorizationURL: URL {
-        let challenge = Data(SHA256.hash(data: Data(verifier.utf8))).base64EncodedString()
-            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: "=", with: "")
+        let challenge = Data(SHA256.hash(data: Data(verifier.utf8))).base64URL
         var url = URLComponents(string: "https://idbroker-eu.webex.com/idb/oauth2/v1/authorize")!
         url.queryItems = [
             URLQueryItem(name: "cisKeepMeSignedInOption", value: "1"),
@@ -65,16 +51,20 @@ public struct WebexLogin: Sendable {
         return url.url!
     }
 
-    static func helper(_ action: String, _ fields: [String: Any]) async throws -> (Data, HTTPURLResponse) {
+    private static func helper(_ action: String, _ fields: [String: Any]) async throws -> (Data, HTTPURLResponse) {
         var request = URLRequest(url: URL(string: helper + action + "/invoke")!)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: fields)
-        let session = URLSession(configuration: .ephemeral)
+        return try await send(request)
+    }
+
+    private static func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let session = URLSession.uncached
         defer { session.finishTasksAndInvalidate() }
         let (data, response) = try await session.data(for: request)
-        guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        return (data, response)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        return (data, http)
     }
 
     public func code(from callback: URL) throws -> String {
@@ -103,15 +93,11 @@ public struct WebexLogin: Sendable {
         return request
     }
 
-    func exchange(_ fields: [String: String], id: UUID = UUID()) async throws -> WebexSession {
-        let request = Self.tokenRequest(fields)
-        let session = URLSession(configuration: .ephemeral)
-        defer { session.finishTasksAndInvalidate() }
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-            let status = (response as? HTTPURLResponse)?.statusCode.description ?? "network error"
+    static func exchange(_ fields: [String: String], id: UUID = UUID()) async throws -> WebexSession {
+        let (data, response) = try await send(tokenRequest(fields))
+        guard response.statusCode == 200 else {
             let detail = String(decoding: data.prefix(500), as: UTF8.self)
-            throw WebexError.invalidInput("Webex token exchange failed (\(status)): \(detail)")
+            throw WebexError.invalidInput("Webex token exchange failed (\(response.statusCode)): \(detail)")
         }
         struct Tokens: Decodable {
             let access_token: String
@@ -122,15 +108,13 @@ public struct WebexLogin: Sendable {
         guard !tokens.access_token.isEmpty, tokens.expires_in > 0,
               let refresh = tokens.refresh_token ?? fields["refresh_token"], !refresh.isEmpty
         else { throw URLError(.badServerResponse) }
-        return WebexSession(id: id, clientID: Self.clientID, secret: Self.secret, access: tokens.access_token,
-                            refresh: refresh, expires: Date().addingTimeInterval(tokens.expires_in))
+        return WebexSession(id: id, access: tokens.access_token, refresh: refresh,
+                            expires: .now.addingTimeInterval(tokens.expires_in))
     }
 }
 
 struct WebexSession: Codable, Sendable {
     let id: UUID
-    let clientID: String
-    let secret: String
     let access: String
     let refresh: String
     let expires: Date
@@ -147,12 +131,10 @@ struct WebexSession: Codable, Sendable {
 actor SessionTokens {
     private var current: WebexSession
     private var pending: Task<String, Error>?
-
     private let renew: @Sendable (WebexSession) async throws -> WebexSession
 
     private static func refresh(_ saved: WebexSession) async throws -> WebexSession {
-        let login = WebexLogin()
-        let next = try await login.exchange(["grant_type": "refresh_token", "refresh_token": saved.refresh], id: saved.id)
+        let next = try await WebexLogin.exchange(["grant_type": "refresh_token", "refresh_token": saved.refresh], id: saved.id)
         try await KeychainToken.replace(saved, with: next)
         return next
     }

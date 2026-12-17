@@ -181,7 +181,7 @@ struct LocusTests {
 
     @Test func callEventsAreHints() throws {
         func signal(_ json: String) throws -> CallSignal? {
-            try JSONDecoder().decode(MercuryClient.Frame.self, from: Data(json.utf8)).signal
+            try MercuryClient.Frame(Data(json.utf8)).signal
         }
         let url = CallServer.call
         #expect(try signal(#"{"data":{"eventType":"locus.difference","locusUrl":"\#(url)","locus":{}}}"#) == .changed(url, elements: []))
