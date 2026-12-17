@@ -365,17 +365,11 @@ private struct PersonDTO: Decodable {
     let avatar: String?
 
     var model: Person {
-        let availability: PresenceStatus = switch status {
-        case "DoNotDisturb": .doNotDisturb
-        case "OutOfOffice": .outOfOffice
-        case "inactive": .away
-        default: status.flatMap(PresenceStatus.init(rawValue:)) ?? .unknown
-        }
-        return Person(
+        Person(
             id: id,
             displayName: displayName ?? emails?.first ?? "Unknown",
             email: emails?.first ?? "",
-            status: availability,
+            status: PresenceStatus(webex: status),
             avatar: avatar.flatMap(URL.init(string:))
         )
     }

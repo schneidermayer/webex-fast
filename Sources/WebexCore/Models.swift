@@ -34,6 +34,16 @@ public extension Set {
 
 public enum PresenceStatus: String, Sendable, Codable {
     case active, busy, away, offline, doNotDisturb, call, meeting, presenting, outOfOffice, unknown
+
+    init(webex status: String?) {
+        self = switch status {
+        case "DoNotDisturb", "dnd", "quiet": .doNotDisturb
+        case "OutOfOffice", "ooo": .outOfOffice
+        case "inactive": .away
+        case "calendarItem": .busy
+        default: status.flatMap(Self.init(rawValue:)) ?? .unknown
+        }
+    }
 }
 
 public struct Person: Identifiable, Hashable, Sendable, Codable {

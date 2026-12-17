@@ -17,7 +17,10 @@ public final class AppStore {
     public var tab: SpaceTab = .all
     public var filter: SpaceFilter = .all
 
-    public private(set) var me = Person(id: "u-local", displayName: "Local User", email: "")
+    public internal(set) var me = Person(id: "u-local", displayName: "Local User", email: "")
+    public internal(set) var presenceMode = PresenceMode.automatic
+    public internal(set) var presenceError: String?
+    @ObservationIgnored var presenceTask: Task<Void, Never>?
     public internal(set) var teams: [Team] = []
     public internal(set) var spaces: [Space] = []
     public internal(set) var selectedSpaceId: String?
@@ -105,6 +108,7 @@ public final class AppStore {
     deinit {
         eventTask?.cancel()
         callTask?.cancel()
+        presenceTask?.cancel()
     }
 
     public func bootstrap(forceDemo: Bool = false) async {
@@ -215,9 +219,12 @@ public final class AppStore {
     private func open(_ backend: any WebexBackend, cache: CacheStore, user: Person? = nil) {
         eventTask?.cancel()
         callTask?.cancel()
+        presenceTask?.cancel()
         releaseCall()
         self.backend = backend
         self.cache = cache
+        presenceMode = cache.marks("presence").first.flatMap(PresenceMode.init) ?? .automatic
+        presenceError = nil
         if let user { me = user }
         connectionStatus = .connecting
         back = []
@@ -272,6 +279,7 @@ public final class AppStore {
         if connectionStatus != .offline { await syncAll(user: user) }
         guard cache === session else { return }
 
+        watchPresence()
         callTask = live.map { observeCalls(of: $0.calls) }
         let stream = backend.events()
         eventTask = Task { [weak self] in
@@ -294,6 +302,7 @@ public final class AppStore {
 
         if let user { me = user }
         else if let profile = await perform({ try await $0.me() }) { me = profile }
+        if mode == .demo && presenceMode == .away { me.status = .away }
         if let rooms = await rooms, session === cache {
             apply(rooms)
             if connectionStatus != .polling { connectionStatus = mode == .demo ? .demo : .connected }

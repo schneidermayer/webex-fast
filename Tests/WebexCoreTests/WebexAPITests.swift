@@ -13,7 +13,7 @@ private final class Fixture: URLProtocol {
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
             return
         }
-        guard let url = request.url, url.host == "webexapis.com",
+        guard let url = request.url, url.host == "webexapis.com" || scope == "presence",
               ["Bearer test-token", "Bearer new-token"].contains(request.value(forHTTPHeaderField: "Authorization"))
         else {
             client?.urlProtocol(self, didFailWithError: URLError(.userAuthenticationRequired))
@@ -24,6 +24,17 @@ private final class Fixture: URLProtocol {
         var status = 200
         let json: String
         switch (request.httpMethod, url.path) {
+        case ("GET", "/u2c/api/v1/catalog") where scope == "presence":
+            json = #"{"serviceLinks":{"wdm":"https://wdm.wbx2.com","apheleia":"https://presence.wbx2.com"}}"#
+        case (_, let path) where scope == "presence" && path.contains("/devices"):
+            json = #"{"url":"https://wdm.wbx2.com/devices/mine","webSocketUrl":"wss://mercury.wbx2.com","userId":"mine"}"#
+        case ("POST", "/events"):
+            let event = try? JSON(request.bodyData)
+            #expect(event == ["subject": "mine", "eventType": "active", "label": "mine", "ttl": 600])
+            #expect(request.value(forHTTPHeaderField: "Cisco-Device-Url") == "https://wdm.wbx2.com/devices/mine")
+            json = #"{"subject":"mine","eventType":"active"}"#
+        case ("GET", "/compositions") where url.query == "userId=mine":
+            json = #"{"subject":"mine","status":"dnd"}"#
         case ("GET", "/v1/people") where ["displayName=Elena&max=20", "id=p2"].contains(url.query):
             json = """
                 {"items":[{"id":"p2","displayName":"Elena","emails":["elena@example.org"],
@@ -155,6 +166,11 @@ struct WebexAPITests {
     }
 
     private let api = client()
+
+    @Test func presenceUsesTheComposedStatusRatherThanTheActivityEcho() async throws {
+        let services = Self.client(scope: "presence").services
+        #expect(try await services.presence(reportActivity: true) == .doNotDisturb)
+    }
 
     @Test func emailAliasesKeepTheirPlusSign() throws {
         let request = try api.makeRequest("GET", path: "people", query: ["email": "sara+dev@example.org"])
