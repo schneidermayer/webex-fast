@@ -1,41 +1,31 @@
-<img src="docs/images/icon.png" width="96" align="right" alt="webex-lite icon">
+# <img src="docs/images/icon.png" width="40" align="top" alt=""> webex-lite
 
-# webex-lite
+Native Webex client for macOS 14+. Chat in threads, share files, make calls and join meetings. Written in Swift 6 without third-party packages.
 
-Native Webex client for macOS 14+ built with Swift 6, SwiftUI, SQLite and WebKit. No third-party packages.
+<a href="docs/images/messaging.png"><img src="docs/images/messaging.png" width="100%" alt="Messaging with a shared file, threaded replies and a reaction"></a>
 
-- Message people, groups and teams. Join public spaces, manage members, reply in threads, quote, edit and share files.
-- Press `⌘K` to switch spaces or search meetings and cached messages. Use `⌘F` in a space and `⌘/` for shortcuts.
-- Start audio or video calls from a space. Schedule, edit or delete meetings and join by link or number.
+<a href="docs/images/meetings.png"><img src="docs/images/meetings.png" width="100%" alt="Upcoming meetings with scheduling and join controls"></a>
 
-<p>
-  <a href="docs/images/messaging.png"><img src="docs/images/messaging.png" width="49%" alt="Messaging with a shared file, threaded replies and a reaction"></a>
-  <a href="docs/images/meetings.png"><img src="docs/images/meetings.png" width="49%" alt="Upcoming meetings with scheduling and join controls"></a>
-</p>
+## Get started
 
-## Run
+- **Try it** with `swift run webex-lite --demo`. Use the **Demo** menu to simulate messages and calls without an account.
+- **Install** with `./scripts/install.sh`. It launches `~/Applications/webex-lite.app`.
+- **Connect** in Settings (`⌘,`). Sign in with Webex (EU accounts only) or paste a [Webex access token](https://developer.webex.com/). `WEBEX_ACCESS_TOKEN` overrides saved Keychain credentials at launch.
+
+Use `⌘K` to switch spaces or search meetings and cached messages, `⌘F` to search a space and `⌘/` for more shortcuts. Closing the window keeps calls and messages active. Quit with `⌘Q`.
+
+## Performance
+
+![Cached space load, median 0.083 ms and p95 0.097 ms. Search, 0.612 ms. Installed size, webex-lite 4.3 MiB and Cisco Webex 620.4 MiB.](docs/images/performance.svg)
+
+Seeding SQLite with 2,400 messages across 24 spaces and loading the first space took **28.68 ms**. Each run then loaded 100 messages per space switch (100 switches) and ran a full-text search.
+
+Timings are medians of 11 release runs on an Apple M3 Max (macOS 27.2.1). They exclude UI and network time.
+
+Bundle sizes (`du -sk`) cover webex-lite 0.2 and Cisco Webex 46.6.1.35236, excluding user data.
 
 ```sh
-swift run webex-lite --demo
-./scripts/install.sh  # Install and launch ~/Applications/webex-lite.app
+swift run -c release webex-lite --benchmark
 ```
-
-Demo mode runs in memory. Use the **Demo** menu to simulate messages and incoming calls. Local WebRTC calls use sample media unless you enable the camera and microphone in Settings.
-
-## Connect
-
-Open Settings (`⌘,`) and choose **Sign in with Webex**. The system browser handles Webex login, SSO and MFA. It may reuse a browser session. The official desktop app’s credentials stay separate.
-
-Tokens are saved in Keychain and refreshed automatically. Sign Out removes them. Sign-in currently works only for accounts in the EU region. To use a manual [Webex token](https://developer.webex.com/), expand **Use an access token**. `WEBEX_ACCESS_TOKEN` overrides saved credentials at launch.
-
-Calls to people and spaces run natively: the app signals through the same Webex call service as the official client and sends audio, video and screen sharing with WebRTC. Meetings with a SIP address join the same way and fall back to the Webex meeting page, which also handles links and meeting numbers. macOS asks for the microphone and camera on the first call.
-
-Drafts, favorites, mute settings, pins, unread counts and call history stay on this Mac. Cached messages remain searchable offline. Enable notifications in the installed app’s Settings.
-
-Closing the window hides it. The app keeps receiving messages and calls until you quit with `⌘Q`. Drag the top edge of the message field to resize it, or double-click the edge to fit the text again.
-
-## Contribute
-
-Pull requests from people and AI agents are welcome. Read [AGENTS.md](AGENTS.md) and test behavior changes. Benchmark the cache with `swift run -c release webex-lite --benchmark`.
 
 [MIT](LICENSE) © 2026 Hannes Schneidermayer. Not affiliated with Cisco.

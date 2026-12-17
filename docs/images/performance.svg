@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 276" width="840" height="414" role="img" aria-labelledby="title">
+  <title id="title">Local cache timings and installed app sizes</title>
+  <style>
+    text { font: 17px system-ui, sans-serif; fill: #1f2937 }
+    .heading { font-weight: 700 }
+    .values { text-anchor: end; font-variant-numeric: tabular-nums }
+    .track { stroke: #e8edf1 }
+    .bar { stroke: #008575 }
+    .other { stroke: #798899 }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #e6edf3 }
+      .track { stroke: #2b3542 }
+      .bar { stroke: #42d6b4 }
+      .other { stroke: #93a4b8 }
+    }
+  </style>
+  <text class="heading" x="4" y="22">In-memory cache</text>
+  <text x="4" y="58">Space load · median</text>
+  <text x="4" y="94">Space load · p95</text>
+  <text x="4" y="130">Search · 50 results</text>
+  <text class="heading" x="4" y="184">Installed size</text>
+  <text x="4" y="220">webex-lite</text>
+  <text x="4" y="256">Cisco Webex</text>
+  <g stroke-width="13">
+    <path class="track" d="M186 52h264 M186 88h264 M186 124h264 M186 214h264 M186 250h264"/>
+    <path class="bar" d="M186 52h35.80 M186 88h41.84 M186 124h264 M186 214h1.82"/>
+    <path class="other" d="M186 250h264"/>
+  </g>
+  <g class="values">
+    <text x="556" y="58">0.083 ms</text>
+    <text x="556" y="94">0.097 ms</text>
+    <text x="556" y="130">0.612 ms</text>
+    <text x="556" y="220">4.3 MiB</text>
+    <text x="556" y="256">620.4 MiB</text>
+  </g>
+</svg>
