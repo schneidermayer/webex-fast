@@ -18,16 +18,19 @@ Click your avatar to set availability. **Available now** resumes automatic updat
 
 ## Performance
 
-Measured side-by-side on an Apple M3 Max (macOS 27.2.1), full app process tree at idle (`footprint` physical memory, `ps` CPU median over 8 s, launch-to-first-window via `CGWindowListCopyWindowInfo`, and `du -sk` on app bundles):
+Measured side-by-side on an Apple M3 Max (macOS 27.2.1), full app process tree at idle and during a 10 s UI reflow stress test (120 continuous window resize steps via `./scripts/stress-benchmark.py`):
 
 | Metric | webex-fast | Cisco Webex 46.6.1 | Difference |
 | --- | --- | --- | --- |
 | Memory footprint (idle) | **103.0 MiB** (1 process) | 224.0 MiB (1 process) | **54.0% less** |
-| CPU / GPU (idle) | **0.0% CPU · 0 ms GPU** | 0.3% CPU · 0 ms GPU | Zero idle CPU |
+| Memory peak (10 s stress) | **102.0 MiB** | 195.0 MiB | **47.7% less** |
+| CPU (idle / 10 s stress) | **0.0%** / 69.9% (peak 81.5%) | 0.3% / **15.9%** (peak 31.3%) | Zero idle CPU; SwiftUI full-view reflow on resize |
+| Resize latency (median / p95) | **7.77 ms / 58.19 ms** | 13.85 ms / 229.10 ms | **3.9× faster p95** |
+| Direct Metal GPU (idle / stress) | **0 ms / 0 ms** | 0 ms / 0 ms | WindowServer compositing only |
 | Startup (launch → window) | **391 ms** | 1,481 ms | **3.8× faster** |
 | Disk space (app bundle) | **4.4 MiB** | 620.4 MiB | **99.3% less** |
 
-![webex-fast vs Cisco Webex footprint, startup, and disk usage](docs/images/performance.svg)
+![webex-fast vs Cisco Webex idle and stress footprint, startup, and disk usage](docs/images/performance.svg)
 
 Local SQLite cache benchmark (`swift run -c release webex-fast --benchmark`, 2,400 messages across 24 spaces, 11 release runs): seeding took **28.68 ms**, warm space loads take **0.083 ms** median (**0.097 ms** p95), and full-text search (50 results) takes **0.612 ms**.
 
