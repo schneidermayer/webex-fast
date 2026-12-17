@@ -164,9 +164,7 @@ struct LocusTests {
         #expect(phase("JOINED", state: "INACTIVE") == .ended("Call ended"))
         #expect(phase("JOINED", me: "LEFT", direct: false) == .ended("You’re no longer in the call"))
         var lobby = CallServer.locus(me: "IDLE")
-        var own = lobby["self"]
-        own["devices"] = [["url": .string(CallServer.device.absoluteString), "intent": ["type": "WAIT"]]]
-        lobby["self"] = own
+        lobby.updateSelf(["devices": [["url": .string(CallServer.device.absoluteString), "intent": ["type": "WAIT"]]]])
         #expect(Locus(lobby).phase(direct: false, device: CallServer.device) == .lobby)
     }
 
@@ -272,6 +270,31 @@ struct NativeCallTests {
         }
     }
 
+    private func connect() async throws {
+        await setPeer("JOINED")
+        await until("negotiates") { engine.log.last == "accept" }
+        try media(.connected)
+        await until("connects") { store.activeCall?.phase == .connected }
+        try await Task.sleep(for: .milliseconds(50))
+    }
+
+    private func request(_ suffix: String, _ method: String = "PUT") -> Bool {
+        CallServer.requests.contains { $0.method == method && $0.path.hasSuffix(suffix) }
+    }
+
+    private func ring() async -> Task<Void, Never> {
+        CallServer.change { $0.locus = CallServer.locus(me: "IDLE", peer: "JOINED", alert: "FULL", creator: false) }
+        let updates = store.observeCalls(of: client)
+        await client.receive(.connected)
+        await until("rings") { store.incomingCall != nil }
+        return updates
+    }
+
+    private func answer() throws {
+        store.acceptIncomingCall(video: false)
+        store.attach(engine, to: try #require(store.activeCall?.id))
+    }
+
     @Test func callingAPersonRingsConnectsAndEnds() async throws {
         let updates = try start(.person("elena@example.org"))
         defer { updates.cancel() }
@@ -301,7 +324,7 @@ struct NativeCallTests {
 
         await setPeer("LEFT")
         await until("ends") { store.activeCall?.phase == .ended("Call ended") }
-        await until("leaves") { CallServer.requests.contains { $0.path.hasSuffix("/participant/me/leave") } }
+        await until("leaves") { request("/participant/me/leave") }
         #expect(engine.log.last == "close")
         #expect(store.recentCalls.map(\.direction) == [.outgoing])
         #expect(store.canStartCall)
@@ -332,7 +355,7 @@ struct NativeCallTests {
         await until("joins") { CallServer.requests.contains { $0.method == "POST" } }
         store.endCall()
         #expect(store.activeCall == nil)
-        await until("leaves") { CallServer.requests.contains { $0.path.hasSuffix("/participant/me/leave") } }
+        await until("leaves") { request("/participant/me/leave") }
         #expect(!engine.log.contains("offer"))
     }
 
@@ -343,7 +366,7 @@ struct NativeCallTests {
         }
         let updates = try start(.space("r1"))
         defer { updates.cancel() }
-        await until("joins") { CallServer.requests.contains { $0.path.hasSuffix("/loci/call") } }
+        await until("joins") { request("/loci/call", "POST") }
         let meeting = try #require(CallServer.requests.first { $0.path.hasSuffix("/spaceInstant") })
         #expect(meeting.body.invitees.array.first?.email.string == "me@example.org")
         let join = try #require(CallServer.requests.first { $0.path.hasSuffix("/loci/call") })
@@ -362,11 +385,7 @@ struct NativeCallTests {
     @Test func sharingNegotiatesBeforeTakingTheFloor() async throws {
         let updates = try start(.person("elena@example.org"))
         defer { updates.cancel() }
-        await setPeer("JOINED")
-        await until("negotiates") { engine.log.last == "accept" }
-        try media(.connected)
-        await until("connects") { store.activeCall?.phase == .connected }
-        try await Task.sleep(for: .milliseconds(50))
+        try await connect()
         store.toggleScreenShare()
         await until("takes the floor") { CallServer.requests.contains { $0.body.floor.disposition == "GRANTED" } }
         #expect(store.activeCall?.isScreenSharing == true)
@@ -388,10 +407,7 @@ struct NativeCallTests {
     @Test func lostMediaRestartsOnce() async throws {
         let updates = try start(.person("elena@example.org"))
         defer { updates.cancel() }
-        await setPeer("JOINED")
-        await until("negotiates") { engine.log.last == "accept" }
-        try media(.connected)
-        try await Task.sleep(for: .milliseconds(50))
+        try await connect()
         try media(.failed)
         #expect(store.activeCall?.phase == .reconnecting)
         await until("restarts") { engine.log.contains("restart") }
@@ -412,19 +428,12 @@ struct NativeCallTests {
     @Test func incomingCallsRingOnceAndStopWhenAnsweredElsewhere() async throws {
         var rings: [String?] = []
         store.onRing = { rings.append($0?.title) }
-        CallServer.change { $0.locus = CallServer.locus(me: "IDLE", peer: "JOINED", alert: "FULL", creator: false) }
-        let updates = store.observeCalls(of: client)
+        let updates = await ring()
         defer { updates.cancel() }
-        await client.receive(.connected)
-        await until("rings") { store.incomingCall != nil }
         #expect(store.incomingCall?.title == "Elena")
         #expect(store.incomingCall?.spaceId == "r1")
-        await until("acknowledges") { CallServer.requests.contains { $0.path.hasSuffix("/participant/alert") } }
-        await sendUpdate { locus in
-            var own = locus["self"]
-            own["state"] = "JOINED"
-            locus["self"] = own
-        }
+        await until("acknowledges") { request("/participant/alert") }
+        await sendUpdate { $0.updateSelf(["state": "JOINED"]) }
         await until("stops") { store.incomingCall == nil }
         #expect(rings == ["Elena", nil])
         #expect(store.recentCalls.isEmpty)
@@ -440,11 +449,8 @@ struct NativeCallTests {
     }
 
     @Test func answeringAndDeclining() async throws {
-        CallServer.change { $0.locus = CallServer.locus(me: "IDLE", peer: "JOINED", alert: "FULL", creator: false) }
-        let updates = store.observeCalls(of: client)
+        let updates = await ring()
         defer { updates.cancel() }
-        await client.receive(.connected)
-        await until("rings") { store.incomingCall != nil }
         store.acceptIncomingCall(video: true)
         CallServer.change { $0.joined = CallServer.locus(peer: "JOINED", creator: false) }
         store.attach(engine, to: try #require(store.activeCall?.id))
@@ -458,7 +464,7 @@ struct NativeCallTests {
         await sendUpdate { $0 = CallServer.locus(me: "IDLE", peer: "JOINED", alert: "FULL", creator: false, started: "later") }
         await until("rings again") { store.incomingCall != nil }
         store.declineIncomingCall()
-        await until("declines") { CallServer.requests.contains { $0.path.hasSuffix("/participant/decline") } }
+        await until("declines") { request("/participant/decline") }
         #expect(store.recentCalls.map(\.direction) == [.declined, .incoming])
     }
 
@@ -467,33 +473,12 @@ struct NativeCallTests {
         defer { updates.cancel() }
         await setPeer("JOINED")
         await until("negotiates") { engine.log.last == "accept" }
-        await sendUpdate { locus in
-            var own = locus["self"]
-            own["controls"] = ["audio": ["muted": true]]
-            locus["self"] = own
-        }
+        await sendUpdate { $0.updateSelf(["controls": ["audio": ["muted": true]]]) }
         await until("mutes") { store.activeCall?.isMuted == true }
         store.toggleMute()
         await until("asks to speak") {
             CallServer.requests.contains { $0.method == "PATCH" && $0.body == ["audio": ["muted": false]] }
         }
-    }
-
-    private func request(_ suffix: String, _ method: String = "PUT") -> Bool {
-        CallServer.requests.contains { $0.method == method && $0.path.hasSuffix(suffix) }
-    }
-
-    private func ring() async -> Task<Void, Never> {
-        CallServer.change { $0.locus = CallServer.locus(me: "IDLE", peer: "JOINED", alert: "FULL", creator: false) }
-        let updates = store.observeCalls(of: client)
-        await client.receive(.connected)
-        await until("rings") { store.incomingCall != nil }
-        return updates
-    }
-
-    private func answer() throws {
-        store.acceptIncomingCall(video: false)
-        store.attach(engine, to: try #require(store.activeCall?.id))
     }
 
     @Test func hangingUpDuringRegistrationRingsNobody() async throws {
@@ -547,11 +532,8 @@ struct NativeCallTests {
     }
 
     @Test func lobbyAdmissionKeepsTheMediaId() async throws {
-        CallServer.update { locus in
-            var own = locus["self"]
-            own["state"] = "IDLE"
-            own["devices"] = [["url": .string(CallServer.device.absoluteString), "intent": ["type": "WAIT"]]]
-            locus["self"] = own
+        CallServer.update {
+            $0.updateSelf(["state": "IDLE", "devices": [["url": .string(CallServer.device.absoluteString), "intent": ["type": "WAIT"]]]])
         }
         CallServer.change { $0.joinReply = ["locus": $0.locus] }
         let updates = try start(.meeting(address: "1@example.webex.com", page: nil))
@@ -564,11 +546,7 @@ struct NativeCallTests {
     }
 
     @Test func muteOnEntryIsShown() async throws {
-        CallServer.update { locus in
-            var own = locus["self"]
-            own["controls"] = ["audio": ["muted": true]]
-            locus["self"] = own
-        }
+        CallServer.update { $0.updateSelf(["controls": ["audio": ["muted": true]]]) }
         let updates = try start(.person("elena@example.org"))
         defer { updates.cancel() }
         await until("mutes") { store.activeCall?.isMuted == true && engine.log.contains("mute") }
@@ -578,10 +556,7 @@ struct NativeCallTests {
     @Test func stoppingAShareEndsTheCaptureAtOnce() async throws {
         let updates = try start(.person("elena@example.org"))
         defer { updates.cancel() }
-        await setPeer("JOINED")
-        await until("negotiates") { engine.log.last == "accept" }
-        try media(.connected)
-        try await Task.sleep(for: .milliseconds(50))
+        try await connect()
         CallServer.change { $0.answer = { _ in try await Task.sleep(for: .milliseconds(400)); return CallServer.sdp } }
         store.toggleScreenShare()
         await until("offers") { engine.log.suffix(2) == ["share", "offer"] }

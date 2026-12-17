@@ -46,8 +46,7 @@ import Testing
 
     @MainActor
     @Test func readersAppearUnderTheLastMessageTheyRead() async throws {
-        let store = try AppStore(backend: DemoBackend())
-        await store.bootstrap(forceDemo: true)
+        let store = try await demoStore()
         let start = Date(timeIntervalSince1970: 1000)
         let messages = (0..<3).map {
             Message(id: "\($0)", roomId: "r", personId: "author", personName: "", personEmail: "", text: "",
@@ -63,8 +62,7 @@ import Testing
 
     @MainActor
     @Test func reactionsToggle() async throws {
-        let store = try AppStore(backend: DemoBackend())
-        await store.bootstrap(forceDemo: true)
+        let store = try await demoStore()
         let message = try #require(store.currentMessages.last)
         await store.toggleReaction("heart", on: message)
         #expect(store.details[message.id]?.reactions.contains { $0.name == "heart" && $0.isMine && $0.count == 1 } == true)
@@ -86,7 +84,7 @@ import Testing
 
     @MainActor
     @Test func unchangedSpacesStayReadAfterRestart() throws {
-        let store = try AppStore(backend: DemoBackend())
+        let store = try AppStore()
         for offset in 0..<500 {
             let date = Date(timeIntervalSinceReferenceDate: 787_000_000.123 + Double(offset) * 1234.567)
             store.spaces = [Space(id: "r", title: "Elena", kind: .direct, lastActivity: Date(timeIntervalSince1970: date.timeIntervalSince1970))]
@@ -97,7 +95,7 @@ import Testing
 
     @MainActor
     @Test func departedPeopleKeepTheirConversationTitle() async throws {
-        let store = try AppStore(backend: DemoBackend())
+        let store = try AppStore()
         store.spaces = [Space(id: "r", title: "Elena", kind: .direct)]
         store.apply([Space(id: "r", title: Space.untitled, kind: .direct)])
         #expect(store.spaces.first?.title == "Elena")

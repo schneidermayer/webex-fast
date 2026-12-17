@@ -37,7 +37,7 @@ private final class Fixture: URLProtocol {
         case ("GET", "/v1/rooms") where url.query == "max=100&orgPublicSpaces=true":
             json = #"{"items":[{"id":"open","title":"Artists","isPublic":true,"description":"Share your work"}]}"#
         case ("POST", "/v1/rooms"):
-            let body = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]
+            let body = try? JSONSerialization.jsonObject(with: request.bodyData) as? [String: Any]
             if body?["isPublic"] as? Bool == true, body?["description"] as? String == "Share your work",
                body?["title"] as? String == "Artists", body?["teamId"] == nil {
                 json = #"{"id":"open","title":"Artists","isPublic":true,"description":"Share your work"}"#
@@ -46,7 +46,7 @@ private final class Fixture: URLProtocol {
                 json = "{}"
             }
         case ("PUT", "/v1/rooms/open"):
-            let body = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]
+            let body = try? JSONSerialization.jsonObject(with: request.bodyData) as? [String: Any]
             if body?["title"] as? String == "Studio", body?["isPublic"] as? Bool == false {
                 json = #"{"id":"open","title":"Studio","isPublic":false}"#
             } else {
@@ -80,7 +80,7 @@ private final class Fixture: URLProtocol {
             headers["Content-Disposition"] = #"attachment; filename="Review.txt""#
             json = "Example notes"
         case ("POST", "/v1/messages"):
-            let body = try? JSONDecoder().decode([String: String].self, from: bodyData)
+            let body = try? JSONDecoder().decode([String: String].self, from: request.bodyData)
             if body == ["toPersonEmail": "elena@example.org", "markdown": "Ready?"] {
                 json = #"{"id":"sent","roomId":"r1","text":"Ready?"}"#
             } else {
@@ -88,7 +88,7 @@ private final class Fixture: URLProtocol {
                 json = #"{"message":"Unexpected message"}"#
             }
         case ("POST", "/v1/meetings"):
-            let body = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]
+            let body = try? JSONSerialization.jsonObject(with: request.bodyData) as? [String: Any]
             let guests = body?["invitees"] as? [[String: String]]
             if guests == [["email": "elena@example.org"]], body?["end"] as? String == "2026-12-14T10:30:00Z" {
                 json = #"{"id":"invite","title":"Review","start":"2026-12-14T10:00:00Z","end":"2026-12-14T10:30:00Z"}"#
@@ -99,7 +99,7 @@ private final class Fixture: URLProtocol {
                 json = #"{"message":"Unexpected meeting"}"#
             }
         case ("PATCH", "/v1/meetings/invite"):
-            let body = try? JSONDecoder().decode([String: String].self, from: bodyData)
+            let body = try? JSONDecoder().decode([String: String].self, from: request.bodyData)
             if request.value(forHTTPHeaderField: "Content-Type") == "application/json-patch+json",
                body == ["title": "New title", "start": "2026-12-14T10:00:00Z", "end": "2026-12-14T10:30:00Z"] {
                 json = #"{"id":"invite","title":"New title","start":"2026-12-14T10:00:00Z","end":"2026-12-14T10:30:00Z","state":"active"}"#
@@ -108,7 +108,7 @@ private final class Fixture: URLProtocol {
                 json = "{}"
             }
         case ("POST", "/v1/meetings/join"):
-            let body = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]
+            let body = try? JSONSerialization.jsonObject(with: request.bodyData) as? [String: Any]
             if body?["meetingNumber"] as? String == "123456789", body?["password"] as? String == "secret",
                body?["joinDirectly"] as? Bool == false {
                 json = #"{"joinLink":"https://example.webex.com/meeting?join=temporary"}"#
@@ -143,20 +143,6 @@ private final class Fixture: URLProtocol {
         guard let start = WebexDate.parse(value("from")), let end = WebexDate.parse(value("to")) else { return false }
         return value("meetingType") == "scheduledMeeting" && value("max") == "100"
             && Calendar.current.isDateInToday(start) && end.timeIntervalSince(start) == 30 * 86400
-    }
-
-    private var bodyData: Data {
-        guard let stream = request.httpBodyStream else { return request.httpBody ?? Data() }
-        stream.open()
-        defer { stream.close() }
-        var bytes = [UInt8](repeating: 0, count: 4096)
-        var data = Data()
-        while stream.hasBytesAvailable {
-            let count = stream.read(&bytes, maxLength: bytes.count)
-            guard count > 0 else { break }
-            data.append(bytes, count: count)
-        }
-        return data
     }
 }
 

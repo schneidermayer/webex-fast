@@ -115,7 +115,7 @@ final class CallServer: URLProtocol, @unchecked Sendable {
 
     private func reply() async -> (Int, JSON, [String: String])? {
         let url = request.url!
-        let body = (try? JSON(bodyData)) ?? .null
+        let body = (try? JSON(request.bodyData)) ?? .null
         let entry = Request(method: request.httpMethod ?? "", path: url.path, headers: request.allHTTPHeaderFields ?? [:], body: body)
         let state = Self.change { state in
             if !entry.path.contains("/devices") { state.requests.append(entry) }
@@ -150,10 +150,8 @@ final class CallServer: URLProtocol, @unchecked Sendable {
         case ("POST", _):
             if state.hangs { try? await Task.sleep(for: .milliseconds(300)) }
             if state.losesJoin {
-                Self.update { locus in
-                    var own = locus["self"]
-                    own["devices"] = [["url": .string(Self.device.absoluteString), "correlationId": body.correlationId]]
-                    locus["self"] = own
+                Self.update {
+                    $0.updateSelf(["devices": [["url": .string(Self.device.absoluteString), "correlationId": body.correlationId]]])
                 }
                 return nil
             }
@@ -189,9 +187,20 @@ final class CallServer: URLProtocol, @unchecked Sendable {
             return (200, .null, [:])
         }
     }
+}
 
-    private var bodyData: Data {
-        guard let stream = request.httpBodyStream else { return request.httpBody ?? Data() }
+extension JSON {
+    mutating func updateSelf(_ changes: [String: JSON]) {
+        var own = self["self"]
+        for (key, value) in changes { own[key] = value }
+        self["self"] = own
+    }
+}
+
+extension URLRequest {
+    /// URLSession hands the body to a URLProtocol as a stream.
+    var bodyData: Data {
+        guard let stream = httpBodyStream else { return httpBody ?? Data() }
         stream.open()
         defer { stream.close() }
         var bytes = [UInt8](repeating: 0, count: 65_536)
