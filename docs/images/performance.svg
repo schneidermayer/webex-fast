@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 276" width="840" height="414" role="img" aria-labelledby="title">
-  <title id="title">Local cache timings and installed app sizes</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 400" width="840" height="600" role="img" aria-labelledby="title">
+  <title id="title">Idle resource use, installed app sizes and webex-lite cache timings</title>
   <style>
     text { font: 17px system-ui, sans-serif; fill: #1f2937 }
-    .heading { font-weight: 700 }
+    .heading, .heading text { font-weight: 700 }
     .values { text-anchor: end; font-variant-numeric: tabular-nums }
     .track { stroke: #e8edf1 }
     .bar { stroke: #008575 }
@@ -14,23 +14,39 @@
       .other { stroke: #93a4b8 }
     }
   </style>
-  <text class="heading" x="4" y="22">In-memory cache</text>
-  <text x="4" y="58">Space load · median</text>
-  <text x="4" y="94">Space load · p95</text>
-  <text x="4" y="130">Search · 50 results</text>
-  <text class="heading" x="4" y="184">Installed size</text>
-  <text x="4" y="220">webex-lite</text>
-  <text x="4" y="256">Cisco Webex</text>
+  <g class="heading">
+    <text x="4" y="24">Footprint</text>
+    <text x="186" y="24">webex-lite</text>
+    <text x="384" y="24">Cisco Webex</text>
+  </g>
+  <text x="4" y="64">Idle CPU</text>
+  <text x="4" y="116">Idle memory</text>
+  <text x="4" y="168">Idle GPU time</text>
+  <text x="4" y="212">App bundle</text>
+  <text x="186" y="64">0.114%</text>
+  <text x="384" y="64">0.326%</text>
+  <text x="186" y="116">101.0 MiB</text>
+  <text x="384" y="116">183.1 MiB</text>
+  <text x="186" y="168">0 ms</text>
+  <text x="384" y="168">0 ms</text>
+  <text x="186" y="212">4.3 MiB</text>
+  <text x="384" y="212">620.4 MiB</text>
+  <g stroke-width="9">
+    <path class="track" d="M186 77h170 M186 129h170 M186 225h170"/>
+    <path class="bar" d="M186 77h59.43 M186 129h93.82 M186 225h1.17"/>
+    <path class="other" d="M384 77h170 M384 129h170 M384 225h170"/>
+  </g>
+  <text class="heading" x="4" y="274">webex-lite · In-memory cache</text>
+  <text x="4" y="310">Space load · median</text>
+  <text x="4" y="346">Space load · p95</text>
+  <text x="4" y="382">Search · 50 results</text>
   <g stroke-width="13">
-    <path class="track" d="M186 52h264 M186 88h264 M186 124h264 M186 214h264 M186 250h264"/>
-    <path class="bar" d="M186 52h35.80 M186 88h41.84 M186 124h264 M186 214h1.82"/>
-    <path class="other" d="M186 250h264"/>
+    <path class="track" d="M186 304h264 M186 340h264 M186 376h264"/>
+    <path class="bar" d="M186 304h35.80 M186 340h41.84 M186 376h264"/>
   </g>
   <g class="values">
-    <text x="556" y="58">0.083 ms</text>
-    <text x="556" y="94">0.097 ms</text>
-    <text x="556" y="130">0.612 ms</text>
-    <text x="556" y="220">4.3 MiB</text>
-    <text x="556" y="256">620.4 MiB</text>
+    <text x="556" y="310">0.083 ms</text>
+    <text x="556" y="346">0.097 ms</text>
+    <text x="556" y="382">0.612 ms</text>
   </g>
 </svg>

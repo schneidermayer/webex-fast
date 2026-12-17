@@ -16,13 +16,13 @@ Use `⌘K` to switch spaces or search meetings and cached messages, `⌘F` to se
 
 ## Performance
 
-![Cached space load, median 0.083 ms and p95 0.097 ms. Search, 0.612 ms. Installed size, webex-lite 4.3 MiB and Cisco Webex 620.4 MiB.](docs/images/performance.svg)
+![webex-lite vs Cisco Webex at idle. CPU 0.114% vs 0.326%, memory 101.0 vs 183.1 MiB, direct GPU time 0 ms each. Bundles 4.3 vs 620.4 MiB. Cached space load 0.083 ms median, 0.097 ms p95. Search 0.612 ms.](docs/images/performance.svg)
 
-Seeding SQLite with 2,400 messages across 24 spaces and loading the first space took **28.68 ms**. Each run then loaded 100 messages per space switch (100 switches) and ran a full-text search.
+**Idle** · Two minutes with both apps hidden on an Apple M3 Max (macOS 27.2.1). Main processes only, sampled once per second. CPU averages use one core as 100%. Memory is median physical footprint. GPU time excludes WindowServer compositing.
 
-Timings are medians of 11 release runs on an Apple M3 Max (macOS 27.2.1). They exclude UI and network time.
+**Versions** · webex-lite 0.2-3 and Cisco Webex 46.12.0.36362. Bundle sizes (`du -sk`) cover the installed apps, including Cisco’s 46.6.1.35236 launcher but excluding its separately downloaded update.
 
-Bundle sizes (`du -sk`) cover webex-lite 0.2 and Cisco Webex 46.6.1.35236, excluding user data.
+**Cache** · Seeding SQLite with 2,400 messages across 24 spaces and loading the first space took **28.68 ms**. Times are medians of 11 release runs with 100 warm space loads and one full-text search each, excluding UI and network time.
 
 ```sh
 swift run -c release webex-lite --benchmark
