@@ -8,7 +8,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     weak var store: AppStore?
     private var notificationRoom: String?
 
+    func applicationWillTerminate(_ notification: Notification) {
+        AttachmentView.removePreviews()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        AttachmentView.removePreviews()
         if Self.bundled {
             UNUserNotificationCenter.current().delegate = self
         } else {

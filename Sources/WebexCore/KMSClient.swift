@@ -58,13 +58,17 @@ actor KMSClient {
             }
         }
         keys[uri] = task
-        do { return try await task.value } catch { keys[uri] = nil; throw error }
+        do { return try await task.value } catch {
+            // A refused key stays refused; anything else can be tried again.
+            if (error as? WebexServices.Failure)?.isRefusal != true { keys[uri] = nil }
+            throw error
+        }
     }
 
     func socket(connected: Bool) {
         self.connected = connected
         guard !connected else { return }
-        for reply in replies.values { reply.resume(throwing: URLError(.networkConnectionLost)) }
+        for reply in replies.values { reply.resume(throwing: Self.disconnected) }
         replies.removeAll()
     }
 
@@ -153,7 +157,7 @@ actor KMSClient {
     private func request(_ method: String, _ uri: String, extra: [String: JSON] = [:],
                          wrap: (Data) throws -> String) async throws -> JSON {
         for _ in 0..<40 where !connected { try await Task.sleep(for: .milliseconds(250)) }
-        guard connected, let server else { throw URLError(.networkConnectionLost) }
+        guard connected, let server else { throw Self.disconnected }
         let id = UUID().uuidString.lowercased()
         var body: [String: JSON] = [
             "method": .string(method), "uri": .string(uri), "requestId": .string(id),
@@ -175,7 +179,12 @@ actor KMSClient {
         }
     }
 
-    private struct TimeoutError: Error {}
+    // Not a `URLError`, which would mark the whole app as offline.
+    private static let disconnected = WebexError.invalidInput("The secure Webex connection isn’t ready. Try again in a moment.")
+
+    private struct TimeoutError: LocalizedError {
+        var errorDescription: String? { "Webex didn’t return an encryption key. Try again." }
+    }
 
     private func fail(_ id: String, _ error: Error) {
         replies.removeValue(forKey: id)?.resume(throwing: error)

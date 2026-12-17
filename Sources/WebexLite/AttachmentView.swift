@@ -8,6 +8,11 @@ struct AttachmentView: View {
     let index: Int
     let url: URL
     var height: CGFloat = 280
+    private static let previews = URL.temporaryDirectory.appending(path: "webex-lite-previews", directoryHint: .isDirectory)
+
+    /// Opened files stay until the app quits, because Quick Look can pass them on to another app.
+    static func removePreviews() { try? FileManager.default.removeItem(at: previews) }
+
     @State private var downloading = false
     @State private var opened: URL?
 
@@ -30,9 +35,6 @@ struct AttachmentView: View {
         }
         .disabled(downloading)
         .quickLookPreview($opened)
-        .onChange(of: opened) { old, new in
-            if let old, new == nil { try? FileManager.default.removeItem(at: old.deletingLastPathComponent()) }
-        }
     }
 
     private func preview(_ picture: EncryptedImage) -> some View {
@@ -75,7 +77,7 @@ struct AttachmentView: View {
 
     private func open() {
         fetch { download in
-            let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+            let folder = Self.previews.appending(path: UUID().uuidString, directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let target = folder.appending(path: URL(filePath: download.name).lastPathComponent)
             try await download.save(to: target)

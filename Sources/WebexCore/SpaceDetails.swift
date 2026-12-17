@@ -34,6 +34,27 @@ public struct Reaction: Identifiable, Hashable, Sendable {
     }
 }
 
+extension [Reaction] {
+    /// Adds my reaction, or removes it when `ownId` is nil. Has no effect if the list already agrees.
+    mutating func set(_ name: String, by person: String, ownId: String?) {
+        let index = firstIndex { $0.name == name }
+        if let ownId {
+            let index = index ?? endIndex
+            if index == endIndex { append(Reaction(name: name, count: 0, people: [])) }
+            if !self[index].people.contains(person) {
+                self[index].count += 1
+                self[index].people.append(person)
+            }
+            self[index].ownId = ownId
+        } else if let index, self[index].isMine || self[index].people.contains(person) {
+            self[index].count -= 1
+            self[index].people.removeAll { $0 == person }
+            self[index].ownId = nil
+            if self[index].count < 1 { remove(at: index) }
+        }
+    }
+}
+
 /// An image stored encrypted, with the secret from its message or space.
 public struct EncryptedImage: Hashable, Sendable {
     public let url: URL

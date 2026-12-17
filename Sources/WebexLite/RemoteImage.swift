@@ -70,7 +70,11 @@ struct RemoteImage: View {
         .task(id: id) {
             image = nil
             guard let id else { return }
-            image = await ImageLoader.shared.image(id, pixels: pixels, fetch: fetch)
+            for delay in [0, 3, 10, 30, 60, 120, 300] {
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                image = await ImageLoader.shared.image(id, pixels: pixels, fetch: fetch)
+                if image != nil { return }
+            }
         }
     }
 }

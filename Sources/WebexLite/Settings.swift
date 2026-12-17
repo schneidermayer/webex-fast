@@ -30,6 +30,7 @@ struct AccountSheet: View {
                     Button(store.mode == .live ? "Sign Out" : "Forget token") {
                         Task {
                             await store.signOut()
+                            AttachmentView.removePreviews()
                             if !store.hasKeychainToken { dismiss() }
                         }
                     }
@@ -45,7 +46,10 @@ struct AccountSheet: View {
                     .disabled(requesting)
             }
             Toggle("Let others see when I’ve read messages", isOn: $receipts)
-                .onChange(of: receipts) { store.sendsReceipts = receipts }
+                .onChange(of: receipts) {
+                    store.sendsReceipts = receipts
+                    Task { await store.sendReceipt() }
+                }
             if store.mode == .demo {
                 Toggle("Use camera and microphone in new demo calls", isOn: $demoDevices)
             }

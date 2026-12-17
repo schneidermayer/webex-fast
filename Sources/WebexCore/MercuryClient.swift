@@ -6,7 +6,7 @@ struct MercuryClient: Sendable {
 
     func run(onEvent: @Sendable (WebexEvent) -> Void) async throws {
         let device = try await services.device()
-        let keys = try? await services.keys()
+        let keys = try await services.keys()
         let url = device.socket.appending(queryItems: [
             URLQueryItem(name: "outboundWireFormat", value: "text"), URLQueryItem(name: "bufferStates", value: "true"),
             URLQueryItem(name: "aliasHttpStatus", value: "true"),
@@ -20,7 +20,7 @@ struct MercuryClient: Sendable {
             do {
                 try await listen(socket, keys: keys, connected: &connected, onEvent: onEvent)
             } catch {
-                await keys?.socket(connected: false)
+                await keys.socket(connected: false)
                 try Task.checkCancellation()
                 failures = connected ? 1 : failures + 1
                 guard failures < 3 else { throw error }
@@ -31,7 +31,7 @@ struct MercuryClient: Sendable {
         }
     }
 
-    private func listen(_ socket: URLSessionWebSocketTask, keys: KMSClient?, connected: inout Bool,
+    private func listen(_ socket: URLSessionWebSocketTask, keys: KMSClient, connected: inout Bool,
                         onEvent: @Sendable (WebexEvent) -> Void) async throws {
         var heartbeat: Task<Void, Never>?
         defer {
@@ -62,11 +62,11 @@ struct MercuryClient: Sendable {
             }
             if !connected {
                 connected = true
-                await keys?.socket(connected: true)
+                await keys.socket(connected: true)
                 onEvent(.connection(.connected))
             }
             // Never wait for a key here: its reply arrives on this same socket.
-            if let messages = frame.encryptionMessages { await keys?.receive(messages) }
+            if let messages = frame.encryptionMessages { await keys.receive(messages) }
             if let event = frame.event { onEvent(event) }
         }
     }

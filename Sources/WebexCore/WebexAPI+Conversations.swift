@@ -53,12 +53,16 @@ extension WebexAPI {
         return result
     }
 
+    /// `nil` when Webex refuses this key, so one file or reaction can’t hide the rest.
+    private func key(_ uri: String?) async throws -> KMSClient.Key? {
+        guard let uri else { return nil }
+        do { return try await services.keys().key(uri) } catch let error as WebexServices.Failure where error.isRefusal { return nil }
+    }
+
     private func details(of activity: JSON) async throws -> MessageDetails {
         var details = MessageDetails()
         for file in activity.object.files.items.array {
-            let uri = file.encryptionKeyUrl.string ?? activity.encryptionKeyUrl.string
-            var key: KMSClient.Key?
-            if let uri { key = try await services.keys().key(uri) }
+            let key = try await key(file.encryptionKeyUrl.string ?? activity.encryptionKeyUrl.string)
             details.files.append(SharedFile(
                 name: file.displayName.string.flatMap { try? key?.decrypt($0) } ?? "Webex file",
                 size: file.fileSize.int, preview: key.flatMap { EncryptedImage(file.image, key: $0) }
@@ -66,8 +70,7 @@ extension WebexAPI {
         }
         for (type, own) in [("reactionSummary", false), ("reactionSelfSummary", true)] {
             for child in activity.children.array where child["type"].string == type {
-                guard let uri = child.activity.encryptionKeyUrl.string else { continue }
-                let key = try await services.keys().key(uri)
+                guard let key = try await key(child.activity.encryptionKeyUrl.string) else { continue }
                 for item in child.activity.object.reactions.array {
                     guard let name = item.displayName.string.flatMap({ try? key.decrypt($0) }) else { continue }
                     if !own {

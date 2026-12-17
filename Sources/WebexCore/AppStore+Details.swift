@@ -61,12 +61,41 @@ extension AppStore {
         await resolve(Array(spaces.prefix(40).compactMap { $0.peer(for: me)?.id }) + currentMessages.map(\.personId))
     }
 
+    func watchSpaces() {
+        spacesTask?.cancel()
+        spacesTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.loadSpaceInfo()
+                do { try await Task.sleep(for: .seconds(300)) } catch { return }
+            }
+        }
+    }
+
+    func refreshReaders() {
+        readersTask?.cancel()
+        readersTask = Task {
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            if let id = selectedSpaceId { await resolveReaders(id) }
+        }
+    }
+
+    private func resolveReaders(_ roomId: String) async {
+        await resolve((seen[roomId] ?? [:]).sorted { $0.value > $1.value }.prefix(60).map(\.key))
+    }
+
+    /// The chat is visible again, for example after switching back from another app.
+    public func resumeReading(_ roomId: String) async {
+        viewingMessages = true
+        markRead(roomId)
+        await sendReceipt()
+    }
+
     /// Finds the people, title and picture of recent spaces, which the room list leaves out.
     func loadSpaceInfo() async {
         await refreshPeople()
         for space in spaces.prefix(40) {
             guard !Task.isCancelled else { return }
-            if seen[space.id] == nil { await loadInfo(space.id) }
+            if !informed.contains(space.id) { await loadInfo(space.id) }
         }
         await refreshPeople()
     }
@@ -74,14 +103,22 @@ extension AppStore {
     private func loadInfo(_ roomId: String) async {
         guard let info = await quietly({ try await $0.info(roomId: roomId) }),
               var space = spaces.first(where: { $0.id == roomId }) else { return }
+        informed.insert(roomId)
         seen[roomId] = (seen[roomId] ?? [:]).merging(info.seen, uniquingKeysWith: max)
         if pictures[roomId] != info.picture { pictures[roomId] = info.picture }
         remember(info.people.filter { $0.id != me.id && people[$0.id] == nil })
-        if Set(space.members.map(\.id)) != Set(info.people.map(\.id)) { space.members = info.people }
+        // Only the public API knows moderators and membership ids, so loaded members must come from there.
+        let joined = Set(space.members.map(\.id)) != Set(info.people.map(\.id))
+        let reload = joined && loadedMembers.contains(roomId)
+        if joined && !reload { space.members = info.people }
         if space.title == Space.untitled, let title = info.title, !title.isEmpty { space.title = title }
         upsertSpace(space)
         // Read elsewhere, for example on the phone.
-        if let read = info.seen[me.id], !space.lastActivity.isAfter(read) { markRead(roomId) }
+        if let read = info.seen[me.id], !space.lastActivity.isAfter(read), !keptUnread.contains(roomId) { markRead(roomId) }
+        if reload {
+            loadedMembers.remove(roomId)
+            await loadMembers(of: roomId)
+        }
     }
 
     func refreshDetails(earlier: Bool = false) {
@@ -95,51 +132,42 @@ extension AppStore {
             async let people: Void = resolve(messages.map(\.personId))
             if !earlier { await loadInfo(roomId) }
             await people
-            await resolve((seen[roomId] ?? [:]).sorted { $0.value > $1.value }.prefix(60).map(\.key))
+            await resolveReaders(roomId)
             guard !Task.isCancelled, let found = await quietly({
                 try await $0.details(roomId: roomId, from: first.created)
             }), !Task.isCancelled else { return }
             merge(found)
+            // Webex needs up to about 20 seconds to count a new reaction.
+            guard !reacted.isEmpty else { return }
+            do { try await Task.sleep(for: .seconds(10)) } catch { return }
+            refreshDetails()
         }
     }
 
     func merge(_ found: [String: MessageDetails]) {
         var found = found
         for (id, changes) in reacted {
-            guard let reactions = found[id]?.reactions else { continue }
             let pending = changes.filter { name, change in
+                guard change.date.timeIntervalSinceNow > -120 else { return false }
+                guard let reactions = found[id]?.reactions else { return true }
                 let reaction = reactions.first { $0.name == name }
-                let signs = [reaction?.isMine == true, reaction?.people.contains(me.id) == true]
-                return signs != [change.added, change.added] && change.date.timeIntervalSinceNow > -120
+                let counted = reaction?.people.contains(me.id) == true
+                return change.ownId == nil ? reaction?.isMine == true || counted : reaction?.isMine != true || !counted
             }
             reacted[id] = pending.isEmpty ? nil : pending
-            if !pending.isEmpty { found[id]?.reactions = details[id]?.reactions ?? [] }
+            for (name, change) in pending { found[id]?.reactions.set(name, by: me.id, ownId: change.ownId) }
         }
         let changed = found.filter { details[$0.key] != $0.value }
         if !changed.isEmpty { details.merge(changed) { $1 } }
     }
 
     public func toggleReaction(_ name: String, on message: Message) async {
-        var reactions = details[message.id]?.reactions ?? []
-        let previous = details[message.id]
-        let index = reactions.firstIndex { $0.name == name }
-        let own = index.flatMap { reactions[$0].ownId }
+        let own = details[message.id]?.reactions.first { $0.name == name }?.ownId
         guard own != "" else { return }
-        if let index, own != nil {
-            reactions[index].count -= 1
-            reactions[index].ownId = nil
-            reactions[index].people.removeAll { $0 == me.id }
-            if reactions[index].count < 1 { reactions.remove(at: index) }
-        } else if let index {
-            reactions[index].count += 1
-            reactions[index].ownId = ""
-            reactions[index].people.append(me.id)
-        } else {
-            reactions.append(Reaction(name: name, count: 1, people: [me.id], ownId: ""))
-        }
-        details[message.id, default: MessageDetails()].reactions = reactions
-        reacted[message.id, default: [:]][name] = (own == nil, .now)
         let person = me
+        let session = cache
+        // Empty until Webex returns the id.
+        setReaction(name, on: message.id, ownId: own == nil ? "" : nil)
         let id: String? = await perform {
             if let own {
                 try await $0.removeReaction(own, from: message, by: person)
@@ -147,25 +175,33 @@ extension AppStore {
             }
             return try await $0.react(with: name, to: message, by: person)
         }
-        guard let id else {
-            details[message.id] = previous
+        guard session === cache else { return }
+        if let id {
+            if own == nil { setReaction(name, on: message.id, ownId: id) }
+            refreshDetails()
+        } else {
+            setReaction(name, on: message.id, ownId: own)
             reacted[message.id]?[name] = nil
-            return
         }
-        guard own == nil, let index = details[message.id]?.reactions.firstIndex(where: { $0.name == name }) else { return }
-        details[message.id]?.reactions[index].ownId = id
+    }
+
+    private func setReaction(_ name: String, on messageId: String, ownId: String?) {
+        details[messageId, default: MessageDetails()].reactions.set(name, by: me.id, ownId: ownId)
+        reacted[messageId, default: [:]][name] = (ownId, .now)
     }
 
     public func image(_ picture: EncryptedImage) async -> Data? {
         await quietly { try await $0.image(picture) }
     }
 
-    func sendReceipt() async {
+    public func sendReceipt() async {
         guard sendsReceipts, let id = selectedSpaceId, isReading(id),
               let last = currentMessages.last(where: { $0.personId != me.id }), acknowledged[id] != last.id,
               last.created.isAfter(seen[id]?[me.id] ?? .distantPast) else { return }
         acknowledged[id] = last.id
         let person = me
-        _ = await quietly { try await $0.acknowledge(last, by: person) }
+        if await quietly({ try await $0.acknowledge(last, by: person) }) == nil, acknowledged[id] == last.id {
+            acknowledged[id] = nil
+        }
     }
 }

@@ -46,10 +46,13 @@ public final class AppStore {
     public internal(set) var pictures: [String: EncryptedImage] = [:]
     public var sendsReceipts = false
     /// My changes that the server’s summaries may not include yet.
-    @ObservationIgnored var reacted: [String: [String: (added: Bool, date: Date)]] = [:]
+    @ObservationIgnored var reacted: [String: [String: (ownId: String?, date: Date)]] = [:]
     @ObservationIgnored var acknowledged: [String: String] = [:]
     @ObservationIgnored var detailsTask: Task<Void, Never>?
-    @ObservationIgnored private var spacesTask: Task<Void, Never>?
+    @ObservationIgnored var spacesTask: Task<Void, Never>?
+    @ObservationIgnored var readersTask: Task<Void, Never>?
+    @ObservationIgnored var informed = Set<String>()
+    var keptUnread = Set<String>()
 
     public var revealMessageId: String?
     public internal(set) var history: (messages: [Message], anchor: String)?
@@ -203,6 +206,9 @@ public final class AppStore {
         pictures = [:]
         acknowledged = [:]
         reacted = [:]
+        informed = []
+        keptUnread = cache.marks("unread")
+        readersTask?.cancel()
         detailsTask?.cancel()
         spacesTask?.cancel()
         teams = cache.loadTeams()
@@ -236,13 +242,7 @@ public final class AppStore {
             }
         }
         refreshDetails()
-        spacesTask = Task { [weak self] in
-            await self?.loadSpaceInfo()
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(300)) } catch { return }
-                await self?.refreshPeople()
-            }
-        }
+        watchSpaces()
     }
 
     public func syncAll(user: Person? = nil) async {
@@ -302,7 +302,7 @@ public final class AppStore {
         case .seen(let room, let person, let date):
             guard let id = spaces.first(where: { $0.id == room || $0.id.webexResourceId == room })?.id else { return }
             seen[id, default: [:]][person] = max(date, seen[id]?[person] ?? .distantPast)
-            if person == me.id { markRead(id) } else { await resolve([person]) }
+            if person == me.id { markRead(id) } else if id == selectedSpaceId { refreshReaders() }
         case .refresh:
             loadedMembers.removeAll()
             if connectionStatus == .signIn { return }
@@ -319,7 +319,10 @@ public final class AppStore {
         case .incomingCall(let call):
             if canStartCall { incomingCall = call }
         case .connection(let status):
-            if status == .connected { refreshDetails() }
+            if status == .connected {
+                refreshDetails()
+                watchSpaces()
+            }
             if connectionStatus == .offline && status == .connected {
                 await syncAll()
             } else if connectionStatus != .offline && connectionStatus != .signIn {

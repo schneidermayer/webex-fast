@@ -8,6 +8,7 @@ struct Timeline: View {
     @State private var collapsed = Set<String>()
     @State private var deleting: Message?
     @State private var atBottom = true
+    @State private var anchor: String?
     private static let end = "end"
 
     var body: some View {
@@ -35,7 +36,12 @@ struct Timeline: View {
                             let anchor = threads.first?.id
                             Task {
                                 await store.loadMessages(for: space.id, earlier: true)
-                                if let anchor { reader.scrollTo(anchor, anchor: .top) }
+                                guard let anchor else { return }
+                                reader.scrollTo(anchor, anchor: .top)
+                                // Previews and reactions of the added messages arrive a moment later.
+                                self.anchor = anchor
+                                try? await Task.sleep(for: .seconds(5))
+                                if self.anchor == anchor { self.anchor = nil }
                             }
                         }
                         .buttonStyle(.borderless)
@@ -68,10 +74,14 @@ struct Timeline: View {
                 reader.scrollTo(Self.end, anchor: .bottom)
             }
             // Reactions, previews and receipts arrive after the messages and make them taller.
-            .onChange(of: store.details) { if atBottom { reader.scrollTo(Self.end, anchor: .bottom) } }
-            .onChange(of: readers) { if atBottom { reader.scrollTo(Self.end, anchor: .bottom) } }
+            .onChange(of: store.details) { keepPosition(reader) }
+            .onChange(of: readers) { keepPosition(reader) }
+            .onChange(of: store.history == nil) { _, latest in
+                if latest && store.revealMessageId == nil { reader.scrollTo(Self.end, anchor: .bottom) }
+            }
             .task(id: store.revealMessageId) {
                 guard let id = store.revealMessageId else { return }
+                atBottom = false
                 if let parent = messages.first(where: { $0.id == id })?.parentId { collapsed.remove(parent) }
                 await Task.yield()
                 reader.scrollTo(id, anchor: .center)
@@ -81,13 +91,22 @@ struct Timeline: View {
         }
         .onChange(of: phase, initial: true) { _, phase in
             store.viewingMessages = phase == .active
-            if phase == .active { store.markRead(space.id) }
+            if phase == .active { Task { await store.resumeReading(space.id) } }
         }
         .onDisappear { store.viewingMessages = false }
         .alert("Delete message?", isPresented: $deleting.isPresent(), presenting: deleting) { message in
             Button("Delete", role: .destructive) { Task { await store.deleteMessage(message) } }
             Button("Cancel", role: .cancel) {}
         } message: { Text($0.quoteText.prefix(140)) }
+    }
+
+    private func keepPosition(_ reader: ScrollViewProxy) {
+        guard store.history == nil, store.revealMessageId == nil else { return }
+        if atBottom {
+            reader.scrollTo(Self.end, anchor: .bottom)
+        } else if let anchor {
+            reader.scrollTo(anchor, anchor: .top)
+        }
     }
 
     private func day(_ date: Date) -> some View {

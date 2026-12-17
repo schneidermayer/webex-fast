@@ -124,6 +124,8 @@ extension AppStore {
     public func markRead(_ id: String, unread: Bool = false) {
         guard let index = spaces.firstIndex(where: { $0.id == id }), (spaces[index].unreadCount > 0) != unread else { return }
         spaces[index].unreadCount = unread ? 1 : 0
+        if unread { keptUnread.insert(id) } else { keptUnread.remove(id) }
+        cache.mark("unread", id: id, enabled: unread)
         if !unread { onRead?(id) }
         cache.setUnreadCount(spaces[index].unreadCount, roomId: id)
     }

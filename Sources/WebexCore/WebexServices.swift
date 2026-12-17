@@ -12,6 +12,7 @@ actor WebexServices {
         let status: Int
         let code: Int?
         let message: String?
+        var isRefusal: Bool { [403, 404, 405, 410].contains(status) }
         var errorDescription: String? { "Webex service error \(status)\(message.map { ": \($0)" } ?? "")" }
     }
 
@@ -111,6 +112,12 @@ actor WebexServices {
         let task = Task { try await register() }
         registration = task
         do { return try await task.value } catch { registration = nil; throw error }
+    }
+
+    /// The next connection registers again, in case this device expired.
+    func forgetDevice() {
+        registration = nil
+        encryption = nil
     }
 
     private func register() async throws -> Device {
