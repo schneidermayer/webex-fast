@@ -8,7 +8,7 @@ struct AttachmentView: View {
     let index: Int
     let url: URL
     var height: CGFloat = 280
-    private static let previews = URL.temporaryDirectory.appending(path: "webex-lite-previews", directoryHint: .isDirectory)
+    private static let previews = URL.temporaryDirectory.appending(path: "webex-fast-previews", directoryHint: .isDirectory)
 
     /// Opened files stay until the app quits, because Quick Look can pass them on to another app.
     static func removePreviews() { try? FileManager.default.removeItem(at: previews) }

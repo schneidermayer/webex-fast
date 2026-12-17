@@ -6,7 +6,7 @@ public enum CallMediaError: LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .microphoneDenied:
-            "webex-lite can’t use the microphone. Allow it in System Settings › Privacy & Security › Microphone, then try again."
+            "webex-fast can’t use the microphone. Allow it in System Settings › Privacy & Security › Microphone, then try again."
         case .microphoneMissing: "No working microphone was found. Connect one, then try again."
         case .camera: "The camera is unavailable. Check System Settings › Privacy & Security › Camera."
         case .screen: "Screen sharing is unavailable. Check System Settings › Privacy & Security › Screen & System Audio Recording."

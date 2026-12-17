@@ -115,7 +115,19 @@ public final class CacheStore: @unchecked Sendable {
         sqlite3_close(db)
     }
 
-    public static let directory = URL.applicationSupportDirectory.appending(path: "webex-lite", directoryHint: .isDirectory)
+    public static func resolveDirectory(
+        in appSupport: URL = URL.applicationSupportDirectory,
+        fileManager: FileManager = .default
+    ) -> URL {
+        let target = appSupport.appending(path: "webex-fast", directoryHint: .isDirectory)
+        let legacy = appSupport.appending(path: "webex-lite", directoryHint: .isDirectory)
+        if !fileManager.fileExists(atPath: target.path), fileManager.fileExists(atPath: legacy.path) {
+            try? fileManager.moveItem(at: legacy, to: target)
+        }
+        return target
+    }
+
+    public static let directory = resolveDirectory()
 
     public static func defaultPath(accountId: String, directory: URL = directory) -> String {
         let safe = accountId.replacingOccurrences(of: "/", with: "_")

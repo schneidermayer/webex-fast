@@ -28,7 +28,7 @@ final class CallRinger {
         guard AppDelegate.bundled, UserDefaults.standard.bool(forKey: "notifications") else { return }
         let content = UNMutableNotificationContent()
         content.title = call.ringingText
-        content.body = "Click to answer in webex-lite"
+        content.body = "Click to answer in webex-fast"
         let request = UNNotificationRequest(identifier: Self.notification, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
     }

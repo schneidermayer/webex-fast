@@ -74,6 +74,7 @@ public enum KeychainToken {
     private static var query: [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
+            // Keep legacy service name so existing Keychain credentials stay valid across the rename.
             kSecAttrService as String: "com.schneidermayer.webex-lite",
             kSecAttrAccount as String: "access-token",
         ]

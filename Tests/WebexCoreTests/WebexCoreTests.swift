@@ -33,7 +33,7 @@ struct WebexCoreTests {
     @Test("CacheStore persists spaces, messages, FTS5 search, edits, deletes and drafts")
     func cacheStorePersistenceAndSearch() throws {
         let tmp = FileManager.default.temporaryDirectory
-            .appendingPathComponent("webex-lite-test-\(UUID().uuidString).sqlite").path
+            .appendingPathComponent("webex-fast-test-\(UUID().uuidString).sqlite").path
         defer { try? FileManager.default.removeItem(atPath: tmp) }
 
         let store = try CacheStore(path: tmp)
@@ -109,6 +109,22 @@ struct WebexCoreTests {
         #expect(cache.loadSpaces().map(\.unreadCount) == [0, 0])
         cache.deleteSpace(id: "a")
         #expect(cache.loadSpaces().map(\.id) == ["b"])
+    }
+
+    @Test("Migrates legacy webex-lite directory to webex-fast")
+    func migratesLegacyWebexLiteDirectory() throws {
+        let tmp = URL.temporaryDirectory.appending(path: "webex-migrate-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let legacy = tmp.appending(path: "webex-lite", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
+        try Data("ok".utf8).write(to: legacy.appending(path: "account.json"))
+
+        let resolved = CacheStore.resolveDirectory(in: tmp)
+        #expect(resolved.lastPathComponent == "webex-fast")
+        #expect(!FileManager.default.fileExists(atPath: legacy.path))
+        #expect(FileManager.default.fileExists(atPath: resolved.appending(path: "account.json").path))
     }
 
     @MainActor

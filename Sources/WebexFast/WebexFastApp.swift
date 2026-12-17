@@ -21,7 +21,7 @@ final class Panels {
     }
 }
 
-struct WebexLiteApp: App {
+struct WebexFastApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var store: AppStore
     @State private var panels = Panels()
@@ -39,7 +39,7 @@ struct WebexLiteApp: App {
     }
 
     var body: some Scene {
-        Window("webex-lite", id: "main") {
+        Window("webex-fast", id: "main") {
             MainView(store: store, panels: panels)
                 .environment(panels)
                 .environment(media)
@@ -62,7 +62,7 @@ struct WebexLiteApp: App {
         .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .appTermination) {
-                Button("Quit webex-lite \(version)") { NSApp.terminate(nil) }
+                Button("Quit webex-fast \(version)") { NSApp.terminate(nil) }
                     .keyboardShortcut("q")
             }
             CommandGroup(replacing: .appSettings) {

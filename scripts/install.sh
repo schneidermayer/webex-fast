@@ -3,38 +3,42 @@ set -eu
 
 cd "$(dirname "$0")/.."
 
-swift build -c release --product webex-lite
-VERSION=$(.build/release/webex-lite --version)
+swift build -c release --product webex-fast
+VERSION=$(.build/release/webex-fast --version)
 
-pkill -x webex-lite 2>/dev/null || true
-i=0
-while pgrep -x webex-lite >/dev/null 2>&1 && [ "$i" -lt 20 ]; do
-  sleep 0.1
-  i=$((i + 1))
+for proc in webex-lite webex-fast; do
+  pkill -x "$proc" 2>/dev/null || true
+  i=0
+  while pgrep -x "$proc" >/dev/null 2>&1 && [ "$i" -lt 20 ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
 done
 
-APP_DIR="$HOME/Applications/webex-lite.app"
+rm -rf "$HOME/Applications/webex-lite.app"
+APP_DIR="$HOME/Applications/webex-fast.app"
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
-cp Sources/WebexLite/AppIcon.icns "$APP_DIR/Contents/Resources/"
-strip -x -o "$APP_DIR/Contents/MacOS/webex-lite" .build/release/webex-lite
+cp Sources/WebexFast/AppIcon.icns "$APP_DIR/Contents/Resources/"
+strip -x -o "$APP_DIR/Contents/MacOS/webex-fast" .build/release/webex-fast
 
 cat > "$APP_DIR/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>webex-lite</string>
-  <key>CFBundleDisplayName</key><string>webex-lite</string>
-  <key>CFBundleExecutable</key><string>webex-lite</string>
+  <key>CFBundleName</key><string>webex-fast</string>
+  <key>CFBundleDisplayName</key><string>webex-fast</string>
+  <key>CFBundleExecutable</key><string>webex-fast</string>
   <key>CFBundleIconFile</key><string>AppIcon.icns</string>
+  <!-- Keep bundle ID so existing Keychain token and mic/camera grants stay valid across the rename. -->
   <key>CFBundleIdentifier</key><string>com.schneidermayer.webex-lite</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${VERSION}</string>
   <key>CFBundleVersion</key><string>${VERSION}</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSCameraUsageDescription</key><string>webex-lite uses the camera for video calls and meetings.</string>
-  <key>NSMicrophoneUsageDescription</key><string>webex-lite uses the microphone for audio and video calls.</string>
+  <key>NSCameraUsageDescription</key><string>webex-fast uses the camera for video calls and meetings.</string>
+  <key>NSMicrophoneUsageDescription</key><string>webex-fast uses the microphone for audio and video calls.</string>
 </dict>
 </plist>
 PLIST

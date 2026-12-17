@@ -4,7 +4,7 @@ import WebKit
 
 /// Restricts media capture to the local call page and Webex.
 class MediaPermissionDelegate: NSObject, WKUIDelegate {
-    static let localHost = "call.webex-lite.invalid"
+    static let localHost = "call.webex-fast.invalid"
 
     static func trusts(_ origin: WKSecurityOrigin) -> Bool {
         origin.protocol == "https" && (origin.host == localHost || origin.host.hasSuffix(".webex.com"))

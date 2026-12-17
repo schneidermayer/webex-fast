@@ -61,7 +61,7 @@ actor WebexServices {
             request.httpMethod = method
             request.setValue("Bearer \(try await access())", forHTTPHeaderField: "Authorization")
             request.setValue("application/json", forHTTPHeaderField: "Accept")
-            request.setValue("webex-lite_\(UUID().uuidString)", forHTTPHeaderField: "TrackingID")
+            request.setValue("webex-fast_\(UUID().uuidString)", forHTTPHeaderField: "TrackingID")
             request.setValue("true", forHTTPHeaderField: "cisco-no-http-redirect")
             for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
             if let body {
@@ -149,9 +149,9 @@ actor WebexServices {
 
     private func register() async throws -> Device {
         let body: JSON = [
-            "deviceName": "webex-lite", "deviceType": "DESKTOP", "model": "macOS", "localizedModel": "macOS",
+            "deviceName": "webex-fast", "deviceType": "DESKTOP", "model": "macOS", "localizedModel": "macOS",
             "systemName": "macOS", "systemVersion": .string(ProcessInfo.processInfo.operatingSystemVersionString),
-            "name": "webex-lite",
+            "name": "webex-fast",
         ]
         let defaults = UserDefaults.standard
         if let saved = defaults.url(forKey: "device"),

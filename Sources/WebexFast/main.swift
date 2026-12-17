@@ -75,7 +75,7 @@ private func runBenchmark() throws {
     let memMB = physicalFootprintMB()
 
     print("""
-    webex-lite benchmark (\(spaces.count) spaces, \(messages.count) messages)
+    webex-fast benchmark (\(spaces.count) spaces, \(messages.count) messages)
       Cold cache seed + load : \(String(format: "%.2f", coldMs)) ms
       Warm switch median     : \(String(format: "%.3f", medianMs)) ms (100 runs)
       Warm switch p95        : \(String(format: "%.3f", p95Ms)) ms (100 runs)
@@ -96,5 +96,5 @@ if CommandLine.arguments.contains("--version") {
 } else if CommandLine.arguments.contains("--benchmark") {
     try runBenchmark()
 } else {
-    WebexLiteApp.main()
+    WebexFastApp.main()
 }

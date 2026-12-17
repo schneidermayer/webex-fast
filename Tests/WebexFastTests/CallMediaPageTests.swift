@@ -1,10 +1,10 @@
 import Testing
 import WebKit
 @testable import WebexCore
-@testable import WebexLite
+@testable import WebexFast
 
 @MainActor
-@Suite(.enabled(if: ProcessInfo.processInfo.environment["WEBEX_LITE_UI_TESTS"] == "1"))
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["WEBEX_FAST_UI_TESTS"] == "1"))
 struct CallMediaPageTests {
     @Test func localPeerReceivesAudioAndVideo() async throws {
         _ = NSApplication.shared

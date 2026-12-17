@@ -1,7 +1,7 @@
 import AppKit
 import Testing
 
-@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["WEBEX_LITE_UI_TESTS"] == "1"))
+@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["WEBEX_FAST_UI_TESTS"] == "1"))
 final class DemoUITests {
     private let process = Process()
     private let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
@@ -9,7 +9,7 @@ final class DemoUITests {
     init() throws {
         try #require(AXIsProcessTrusted(), "The terminal running demo tests needs macOS Accessibility access.")
         let products = Bundle(for: DemoUITests.self).bundleURL.deletingLastPathComponent()
-        process.executableURL = products.appending(path: "webex-lite")
+        process.executableURL = products.appending(path: "webex-fast")
         process.arguments = ["--demo"]
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         process.environment = ["HOME": directory.path, "TMPDIR": directory.path, "PATH": "/usr/bin:/bin"]

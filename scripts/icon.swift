@@ -55,4 +55,4 @@ for size in [16, 32, 128, 256, 512] {
         try png.write(to: file)
     }
 }
-try convert(["-c", "icns", iconset.path, "-o", root.appending(path: "Sources/WebexLite/AppIcon.icns").path])
+try convert(["-c", "icns", iconset.path, "-o", root.appending(path: "Sources/WebexFast/AppIcon.icns").path])
