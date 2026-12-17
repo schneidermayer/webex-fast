@@ -16,7 +16,7 @@ done
 APP_DIR="$HOME/Applications/webex-lite.app"
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 cp Sources/WebexLite/AppIcon.icns "$APP_DIR/Contents/Resources/"
-cp -f ".build/release/webex-lite" "$APP_DIR/Contents/MacOS/webex-lite"
+strip -x -o "$APP_DIR/Contents/MacOS/webex-lite" .build/release/webex-lite
 
 cat > "$APP_DIR/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
