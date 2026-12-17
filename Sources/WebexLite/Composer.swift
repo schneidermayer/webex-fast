@@ -104,16 +104,21 @@ struct Composer: View {
 
     private var textArea: some View {
         let fixed: CGFloat? = height > 0 ? min(height, maxHeight) : nil
+        let lines = fixed.map { max(1, Int($0 / Self.lineHeight)) } ?? 7
         return TextField("Write a message to \(store.title(of: space))", text: input, axis: .vertical)
             .textFieldStyle(.plain)
             .font(.system(size: 14))
-            .lineLimit(1...(fixed.map { max(1, Int($0 / Self.lineHeight)) } ?? 7))
+            .lineLimit((fixed == nil ? 1 : lines)...lines)
             .focused($focused)
             .id(space.id) // ⌘Z must not bring back text from another space.
             .onExitCommand(perform: cancel)
             .onSubmit {
                 if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
-                    insert("", "\n")
+                    if let editor {
+                        editor.insertText("\n", replacementRange: editor.selectedRange())
+                    } else {
+                        insert("", "\n")
+                    }
                 } else {
                     send()
                 }
@@ -129,6 +134,10 @@ struct Composer: View {
                 }
             }
             .padding(.horizontal, 5)
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                if case .active = phase { NSCursor.iBeam.set() } else { NSCursor.arrow.set() }
+            }
     }
 
     private static let lineHeight: CGFloat = 17
@@ -221,7 +230,10 @@ struct Composer: View {
 
     /// Focusing alone would select the whole draft.
     private func focusAtEnd() {
-        guard !focused else { return }
+        if focused, let editor {
+            editor.moveToEndOfDocument(nil)
+            return
+        }
         focused = true
         Task { if let editor { editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0)) } }
     }
