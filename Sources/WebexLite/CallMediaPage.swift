@@ -12,6 +12,10 @@ final class CallMediaPage: NSObject, CallMediaEngine, WKScriptMessageHandler, WK
     private let onEvent: (CallMediaEvent) -> Void
     private let onVideo: (Bool) -> Void
     private var loaded = false
+    /// Webex sends a black picture while nobody has a camera on.
+    var quiet = false {
+        didSet { if loaded, quiet != oldValue { showQuiet() } }
+    }
 
     init(onReady: @escaping (CallMediaPage) -> Void, onEvent: @escaping (CallMediaEvent) -> Void,
          onVideo: @escaping (Bool) -> Void) {
@@ -47,6 +51,7 @@ final class CallMediaPage: NSObject, CallMediaEngine, WKScriptMessageHandler, WK
     func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
         guard !loaded else { return }
         loaded = true
+        showQuiet()
         onReady(self)
     }
 
@@ -69,6 +74,10 @@ final class CallMediaPage: NSObject, CallMediaEngine, WKScriptMessageHandler, WK
         case "videoStopped": onVideo(false)
         default: break
         }
+    }
+
+    private func showQuiet() {
+        Task { _ = try? await run("show('quiet', quiet)", ["quiet": quiet]) }
     }
 
     // MARK: Media
@@ -153,6 +162,7 @@ struct NativeCallView: NSViewRepresentable {
     let store: AppStore
     let id: String
     let media: CallMedia
+    let quiet: Bool
 
     func makeCoordinator() -> CallMediaPage {
         CallMediaPage { [store, id] page in
@@ -170,7 +180,7 @@ struct NativeCallView: NSViewRepresentable {
         return context.coordinator.view
     }
 
-    func updateNSView(_ view: WKWebView, context: Context) {}
+    func updateNSView(_ view: WKWebView, context: Context) { context.coordinator.quiet = quiet }
 
     static func dismantleNSView(_ view: WKWebView, coordinator: CallMediaPage) { coordinator.close() }
 }

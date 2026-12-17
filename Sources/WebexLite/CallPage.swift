@@ -10,6 +10,7 @@ let callPage = """
       border-radius: 10px; background: #161616; box-shadow: 0 2px 12px #0008
     }
     .share.remote #remote { top: 12px; z-index: 1 }
+    .quiet #remote { visibility: hidden }
     .self #self { bottom: 12px; z-index: 2; transform: scaleX(-1) }
     </style>
     <body>

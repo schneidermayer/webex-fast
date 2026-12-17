@@ -117,7 +117,7 @@ struct Locus: Equatable, Sendable {
             }
             return CallParticipant(
                 id: id, name: person.person.name.string ?? "Guest", isSelf: person.identity == me.identity,
-                isMuted: !(sends("audio") ?? true), isVideoOn: sends("video") ?? false, isScreenSharing: id == sharer
+                isMuted: !(sends("audio") ?? true), isVideoOn: sends("video") ?? true, isScreenSharing: id == sharer
             )
         }
     }

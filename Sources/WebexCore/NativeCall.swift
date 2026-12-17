@@ -405,11 +405,13 @@ final class NativeCall {
 
     func toggleShare() {
         if session()?.isScreenSharing == true { return stopSharing() }
-        guard let engine, negotiated, !choosingScreen else { return }
+        guard let engine, session()?.phase == .connected, !choosingScreen else { return }
         choosingScreen = true
         Task {
             defer { choosingScreen = false }
             await stopping?.value
+            // The call can connect a moment before its first negotiation is complete.
+            guard await wait(.seconds(5), until: { negotiated }) else { return }
             do {
                 guard try await engine.startSharing(), !over else { return }
                 sharing = true

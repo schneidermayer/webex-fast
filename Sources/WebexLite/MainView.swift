@@ -171,7 +171,7 @@ struct MainView: View {
             }
             if let incoming = store.incomingCall {
                 HStack {
-                    Avatar(name: incoming.title)
+                    CallAvatar(store: store, call: incoming)
                     Text(incoming.ringingText).fontWeight(.semibold)
                     Spacer()
                     Button("Decline", role: .destructive) { store.declineIncomingCall() }

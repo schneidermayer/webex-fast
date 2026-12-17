@@ -38,6 +38,22 @@ struct CallStatus: View {
     }
 }
 
+/// The picture of the chat that a call belongs to.
+struct CallAvatar: View {
+    let store: AppStore
+    let call: CallSession
+    var name: String?
+    var size: CGFloat = 30
+
+    var body: some View {
+        if let space = store.spaces.first(where: { $0.id == call.spaceId }) {
+            SpaceAvatar(store: store, space: space, size: size)
+        } else {
+            Avatar(name: name ?? call.title, size: size)
+        }
+    }
+}
+
 struct CallStageView: View {
     let store: AppStore
     let call: CallSession
@@ -78,14 +94,15 @@ struct CallStageView: View {
     private var nativeStage: some View {
         let others = call.participants.filter { !$0.isSelf }
         let sharer = others.first(where: \.isScreenSharing)
+        let quiet = !others.contains(where: \.isVideoOn)
         return VStack(spacing: 8) {
             ZStack {
-                NativeCallView(store: store, id: call.id, media: media)
+                NativeCallView(store: store, id: call.id, media: media, quiet: quiet)
                 if call.phase.isOver {
                     endedMessage
-                } else if !media.remoteVideo, sharer == nil {
+                } else if !media.remoteVideo || quiet, sharer == nil {
                     VStack(spacing: 14) {
-                        Avatar(name: others.count == 1 ? others[0].name : call.title, size: 92)
+                        CallAvatar(store: store, call: call, name: others.count == 1 ? others[0].name : call.title, size: 92)
                         Text(others.count == 1 ? others[0].name : call.title).font(.title2.weight(.medium))
                         if call.phase != .connected {
                             Text(call.phase.label).foregroundStyle(.secondary)

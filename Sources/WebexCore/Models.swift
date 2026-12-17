@@ -293,7 +293,7 @@ public struct RecentCall: Identifiable, Codable, Sendable {
         meetingId = call.meetingId
         date = call.startedAt
         direction = outcome ?? (call.incoming ? .incoming : .outgoing)
-        duration = outcome == nil ? max(0, -(call.connectedAt ?? .now).timeIntervalSinceNow) : 0
+        duration = outcome == nil ? call.connectedAt.map { max(0, -$0.timeIntervalSinceNow) } ?? 0 : 0
     }
 }
 
