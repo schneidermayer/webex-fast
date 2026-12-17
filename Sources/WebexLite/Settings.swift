@@ -46,7 +46,7 @@ struct AccountSheet: View {
             }.pickerStyle(.segmented)
             Toggle("Compact navigation", isOn: $compact)
             if AppDelegate.bundled {
-                Toggle("Message notifications", isOn: Binding(get: { notifications }, set: setNotifications))
+                Toggle("Message notifications", isOn: Binding(get: { notifications }, set: { setNotifications($0) }))
                     .disabled(requesting)
             }
             Toggle("Let others see when I’ve read messages", isOn: $receipts)
