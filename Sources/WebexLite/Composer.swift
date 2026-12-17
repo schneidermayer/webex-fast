@@ -5,6 +5,11 @@ import WebexCore
 struct Composer: View {
     @Bindable var store: AppStore
     let space: Space
+    let maxHeight: CGFloat
+    /// The height the user dragged the text area to, or 0 to grow with the text.
+    @AppStorage("composerHeight") private var height = 0.0
+    @State private var shownHeight: CGFloat = 0
+    @State private var dragStart: CGFloat?
     @FocusState private var focused: Bool
     @State private var choosingFile = false
     @State private var mentioning = false
@@ -23,8 +28,7 @@ struct Composer: View {
     private var canSend: Bool { !offline && !sending && (file != nil || !input.wrappedValue.trimmed.isEmpty) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            toolbar
+        VStack(alignment: .leading, spacing: 8) {
             if let message = store.editingMessage ?? store.replyingTo {
                 HStack {
                     Image(systemName: editing ? "pencil" : "arrowshape.turn.up.left")
@@ -60,40 +64,25 @@ struct Composer: View {
                 .padding(.horizontal, 10).padding(.vertical, 4)
                 .background(.primary.opacity(0.08), in: Capsule())
             }
-            HStack(alignment: .bottom, spacing: 12) {
-                TextField("Write a message to \(store.title(of: space))", text: input, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 14))
-                    .lineLimit(1...7)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 7)
-                    .focused($focused)
-                    .id(space.id) // ⌘Z must not bring back text from another space.
-                    .onExitCommand(perform: cancel)
-                    .onSubmit {
-                        if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
-                            insert("", "\n")
-                        } else {
-                            send()
-                        }
-                    }
-                Button(action: send) {
-                    Image(systemName: editing ? "checkmark" : "paperplane")
-                        .font(.system(size: 15))
-                        .frame(width: 46, height: 28)
-                        .foregroundStyle(canSend ? Color.white : .secondary)
-                        .background(canSend ? Color.webexBlue : .clear, in: Capsule())
-                        .overlay(Capsule().stroke(.primary.opacity(0.28)))
-                }
-                .buttonStyle(.plain)
-                .disabled(!canSend)
-                .help(editing ? "Save edit" : "Send")
-                .accessibilityLabel(editing ? "Save edit" : "Send")
-            }
+            textArea
+            toolbar
         }
+        .padding(.horizontal, 10)
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+        .background {
+            RoundedRectangle(cornerRadius: 12).fill(.primary.opacity(0.04))
+                .onTapGesture(perform: focusAtEnd)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(focused ? Color.webexBlue.opacity(0.75) : .primary.opacity(0.18))
+                .allowsHitTesting(false)
+        }
+        .overlay(alignment: .top) { resizeHandle }
         .padding(.horizontal, 14)
-        .padding(.top, 8)
-        .padding(.bottom, 15)
+        .padding(.top, 4)
+        .padding(.bottom, 14)
         .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.data]) { result in
             do { store.attachments[space.id] = try result.get() }
             catch { store.errorBanner = error.localizedDescription }
@@ -111,6 +100,67 @@ struct Composer: View {
         }
         .onChange(of: store.editingMessage ?? store.replyingTo) { _, _ in focused = true }
         .onChange(of: store.quotedMessage) { focused = true }
+    }
+
+    private var textArea: some View {
+        let fixed: CGFloat? = height > 0 ? min(height, maxHeight) : nil
+        return TextField("Write a message to \(store.title(of: space))", text: input, axis: .vertical)
+            .textFieldStyle(.plain)
+            .font(.system(size: 14))
+            .lineLimit(1...(fixed.map { max(1, Int($0 / Self.lineHeight)) } ?? 7))
+            .focused($focused)
+            .id(space.id) // ⌘Z must not bring back text from another space.
+            .onExitCommand(perform: cancel)
+            .onSubmit {
+                if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
+                    insert("", "\n")
+                } else {
+                    send()
+                }
+            }
+            .frame(height: fixed, alignment: .top)
+            .onChange(of: height) {
+                // AppKit scrolls back to the first line when the field changes its size.
+                Task { if let editor { editor.scrollRangeToVisible(editor.selectedRange()) } }
+            }
+            .background {
+                GeometryReader { area in
+                    Color.clear.onChange(of: area.size.height, initial: true) { shownHeight = $1 }
+                }
+            }
+            .padding(.horizontal, 5)
+    }
+
+    private static let lineHeight: CGFloat = 17
+
+    private var resizeHandle: some View {
+        Capsule().fill(.primary.opacity(dragStart == nil ? 0.2 : 0.45))
+            .frame(width: 34, height: 4)
+            .frame(maxWidth: .infinity)
+            .frame(height: 12)
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                if case .active = phase { NSCursor.resizeUpDown.set() } else { NSCursor.arrow.set() }
+            }
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { drag in
+                    let start = dragStart ?? shownHeight
+                    dragStart = start
+                    resize(to: start - drag.translation.height)
+                }
+                .onEnded { _ in dragStart = nil })
+            .simultaneousGesture(TapGesture(count: 2).onEnded { height = 0 })
+            .help("Drag to resize, double-click to fit the text")
+            .accessibilityElement()
+            .accessibilityLabel("Message field height")
+            .accessibilityAdjustableAction { direction in
+                resize(to: shownHeight + (direction == .increment ? 2 : -2) * Self.lineHeight)
+            }
+    }
+
+    /// A single line goes back to growing with the text.
+    private func resize(to value: CGFloat) {
+        height = value < Self.lineHeight * 1.5 ? 0 : min(value, maxHeight)
     }
 
     private var toolbar: some View {
@@ -150,14 +200,34 @@ struct Composer: View {
                     .task { if store.mode == .live { await store.loadMembers(of: space.id) } }
                 }
             Spacer()
-            Text(offline ? "Reconnect to send" : "Shift + Enter for a new line")
-                .font(.caption).foregroundStyle(.secondary)
+            Text(offline ? "Reconnect to send" : "⇧↩ for a new line")
+                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                .padding(.trailing, 6)
+            Button(action: send) {
+                Image(systemName: editing ? "checkmark" : "arrow.up")
+                    .font(.system(size: 14, weight: .semibold))
+                    .frame(width: 28, height: 28)
+                    .foregroundStyle(canSend ? Color.white : .secondary)
+                    .background(canSend ? Color.webexBlue : .primary.opacity(0.1), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canSend)
+            .help(editing ? "Save edit" : "Send")
+            .accessibilityLabel(editing ? "Save edit" : "Send")
         }
+    }
+
+    private var editor: NSTextView? { NSApp.keyWindow?.firstResponder as? NSTextView }
+
+    /// Focusing alone would select the whole draft.
+    private func focusAtEnd() {
+        guard !focused else { return }
+        focused = true
+        Task { if let editor { editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0)) } }
     }
 
     private func insert(_ prefix: String, _ placeholder: String, _ suffix: String = "") {
         let text = input.wrappedValue as NSString
-        let editor = NSApp.keyWindow?.firstResponder as? NSTextView
         let range = editor?.string == text as String ? editor?.selectedRange() : nil
         let selection = range ?? NSRange(location: text.length, length: 0)
         let value = selection.length == 0 || prefix.isEmpty ? placeholder : text.substring(with: selection)

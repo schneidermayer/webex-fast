@@ -25,7 +25,7 @@ Calls to people and spaces run natively: the app signals through the same Webex 
 
 Drafts, favorites, mute settings, pins, unread counts and call history stay on this Mac. Cached messages remain searchable offline. Enable notifications in the installed app’s Settings.
 
-Closing the window hides it. The app keeps receiving messages and calls until you quit with `⌘Q`.
+Closing the window hides it. The app keeps receiving messages and calls until you quit with `⌘Q`. Drag the top edge of the message field to resize it, or double-click the edge to fit the text again.
 
 ## Contribute
 

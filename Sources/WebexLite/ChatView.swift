@@ -17,6 +17,7 @@ struct ChatView: View {
     @State private var renaming = false
     @State private var name = ""
     @State private var makingPrivate = false
+    @State private var height: CGFloat = 600
 
     private var favorite: Bool { store.favorites.contains(space.id) }
     private var muted: Bool { store.muted.contains(space.id) }
@@ -35,12 +36,12 @@ struct ChatView: View {
         VStack(spacing: 0) {
             header
             tabs
+            Divider()
             switch activity {
             case .messages:
                 Timeline(store: store, space: space).id(space.id)
-                Divider()
                 if space.canPost(as: store.me) {
-                    Composer(store: store, space: space)
+                    Composer(store: store, space: space, maxHeight: height * 0.4)
                 } else {
                     Label(space.isReadOnly ? "This space is read-only" : "Only moderators can post announcements",
                           systemImage: space.isReadOnly ? "lock" : "megaphone")
@@ -52,6 +53,11 @@ struct ChatView: View {
                 ContentView(store: store, roomId: space.id)
             case .meetings:
                 MeetingsView(store: store, space: space)
+            }
+        }
+        .background {
+            GeometryReader { area in
+                Color.clear.onChange(of: area.size.height, initial: true) { height = $1 }
             }
         }
         .onChange(of: space.id) {
@@ -80,9 +86,10 @@ struct ChatView: View {
 
     private var header: some View {
         HStack(spacing: 6) {
-            VStack(alignment: .leading, spacing: 2) {
+            SpaceAvatar(store: store, space: space, size: 36).padding(.trailing, 5)
+            VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
-                    Text(store.title(of: space)).font(.system(size: 18, weight: .semibold)).lineLimit(1)
+                    Text(store.title(of: space)).font(.system(size: 16, weight: .semibold)).lineLimit(1)
                     if space.isPublic { Image(systemName: "globe").foregroundStyle(.secondary).help("Public space") }
                     if space.isLocked { Image(systemName: "lock.fill").foregroundStyle(.secondary) }
                     Button { store.favorite(space.id) } label: {
@@ -130,7 +137,7 @@ struct ChatView: View {
         }
         .padding(.horizontal, 15)
         .padding(.top, 9)
-        .padding(.bottom, 4)
+        .padding(.bottom, 7)
     }
 
     private var pins: some View {
