@@ -88,6 +88,8 @@ public final class AppStore {
     var live: WebexAPI? { backend as? WebexAPI }
     private(set) var cache: CacheStore
     public private(set) var hasKeychainToken = false
+    /// Tells a pending sign-in that another one, or a sign-out, came first.
+    @ObservationIgnored private var accountChanges = 0
     private let directory: URL
     private var accountFile: URL { directory.appending(path: "account.json") }
     @ObservationIgnored private var eventTask: Task<Void, Never>?
@@ -132,7 +134,9 @@ public final class AppStore {
 
     public func switchToDemo() async {
         do {
-            open(DemoBackend(), cache: try CacheStore())
+            let empty = try CacheStore()
+            accountChanges += 1
+            open(DemoBackend(), cache: empty)
             await startSession()
         } catch {
             errorBanner = error.localizedDescription
@@ -162,23 +166,20 @@ public final class AppStore {
             try CacheStore(path: CacheStore.defaultPath(accountId: user.id, directory: directory))
         }
         let saved = persistToken ? nil : CachedAccount.load(from: accountFile, token: api.cacheKey)
-        var session = cache
+        let started = accountChanges
         do {
-            if let saved {
-                session = try store(for: saved)
-                open(api, cache: session, user: saved)
-            }
+            if let saved { open(api, cache: try store(for: saved), user: saved) }
             let user: Person
             do {
                 user = try await api.me()
             } catch let error as URLError where saved != nil && error.isOffline {
-                guard cache === session else { return false }
+                guard accountChanges == started else { return false }
                 connectionStatus = .offline
                 await startSession()
                 return true
             }
-            guard cache === session else { return false }
-            let next = saved == nil ? try store(for: user) : session
+            guard accountChanges == started else { return false }
+            let next = saved == nil ? try store(for: user) : cache
             if persistToken {
                 guard KeychainToken.save(credential ?? api.token) else {
                     throw WebexError.invalidInput("Couldn’t save the Webex token to Keychain.")
@@ -187,11 +188,14 @@ public final class AppStore {
             }
             let profile = CachedAccount(user: user, token: api.cacheKey)
             try? JSONEncoder().encode(profile).write(to: accountFile, options: .atomic)
-            if saved == nil { open(api, cache: next, user: user) }
+            if saved == nil {
+                accountChanges += 1
+                open(api, cache: next, user: user)
+            }
             await startSession(user: user)
             return true
         } catch {
-            guard cache === session else { return false }
+            guard accountChanges == started else { return false }
             if saved != nil, let empty = try? CacheStore() { open(DemoBackend(), cache: empty) }
             errorBanner = error.localizedDescription
             return false

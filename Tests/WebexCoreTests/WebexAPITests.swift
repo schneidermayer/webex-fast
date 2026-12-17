@@ -14,7 +14,7 @@ private final class Fixture: URLProtocol {
             return
         }
         guard let url = request.url, url.host == "webexapis.com",
-              request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token"
+              ["Bearer test-token", "Bearer new-token"].contains(request.value(forHTTPHeaderField: "Authorization"))
         else {
             client?.urlProtocol(self, didFailWithError: URLError(.userAuthenticationRequired))
             return
@@ -222,6 +222,18 @@ struct WebexAPITests {
         #expect(offline.currentMessages.first == message)
         #expect(offline.revealMessageId == message.id)
         #expect(offline.errorBanner == nil)
+
+        // A rejected token shows its cached spaces only until then, and doesn't cancel another sign-in.
+        let returning = try AppStore(directory: directory)
+        async let rejected = returning.connect(Self.client(scope: "rejected"), persistToken: false)
+        while returning.mode == .demo { await Task.yield() }
+        #expect(returning.drafts[room] == "Unsent")
+        async let accepted = returning.connect(Self.client(token: "new-token"), persistToken: false)
+        #expect(await !rejected)
+        #expect(await accepted)
+        #expect(returning.mode == .live)
+        try? FileManager.default.removeItem(at: file)
+        try data.write(to: file, atomically: true, encoding: .utf8)
 
         let other = try AppStore(directory: directory)
         let wrong = Self.client(scope: "offline", token: "other")
