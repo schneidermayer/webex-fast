@@ -140,7 +140,7 @@ struct SpacesView: View {
     }
 
     private func row(_ space: Space) -> some View {
-        let peer = space.peer(for: store.me)
+        let peer = store.peer(of: space)
         let status = peer?.status ?? .unknown
         let team = space.teamId.flatMap { id in store.teams.first { $0.id == id }?.name }
         let muted = store.muted.contains(space.id)
@@ -150,9 +150,9 @@ struct SpacesView: View {
             Task { await store.selectSpace(space, inTeams: teams) }
         } label: {
             HStack(spacing: 10) {
-                Avatar(name: space.title, status: status, image: peer?.avatar)
+                SpaceAvatar(store: store, space: space)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(space.title).lineLimit(1).font(.system(size: 14, weight: unread ? .bold : .regular))
+                    Text(store.title(of: space)).lineLimit(1).font(.system(size: 14, weight: unread ? .bold : .regular))
                     if let draft = store.drafts[space.id], !draft.trimmed.isEmpty {
                         Text("Draft · \(draft)").foregroundStyle(.orange).font(.callout).lineLimit(1)
                     } else if let team, !teams {

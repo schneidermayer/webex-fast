@@ -24,7 +24,7 @@ private final class Fixture: URLProtocol {
         var status = 200
         let json: String
         switch (request.httpMethod, url.path) {
-        case ("GET", "/v1/people") where ["displayName=Elena&max=20", "email=elena@example.org&max=20"].contains(url.query):
+        case ("GET", "/v1/people") where ["displayName=Elena&max=20", "id=p2"].contains(url.query):
             json = """
                 {"items":[{"id":"p2","displayName":"Elena","emails":["elena@example.org"],
                 "status":"DoNotDisturb","avatar":"https://avatar.example.org/elena.png"}]}
@@ -291,7 +291,9 @@ struct WebexAPITests {
         #expect(person.status == .doNotDisturb)
         #expect(person.avatar?.host == "avatar.example.org")
         await store.loadMembers(of: "r1")
-        #expect(store.selectedSpace?.members == [person])
+        let peer = try #require(store.selectedSpace.flatMap(store.peer(of:)))
+        #expect(peer.avatar == person.avatar && peer.status == person.status)
+        #expect(peer.membershipId == "membership-2")
     }
 
     @Test func authenticatedRequestsAndPagination() async throws {

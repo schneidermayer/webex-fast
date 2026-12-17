@@ -10,6 +10,7 @@ struct AccountSheet: View {
     @AppStorage("compactSidebar") private var compact = false
     @AppStorage("demoDevices") private var demoDevices = false
     @AppStorage("notifications") private var notifications = false
+    @AppStorage("readReceipts") private var receipts = false
     @State private var requesting = false
     @Environment(\.webAuthenticationSession) private var browser
     @State private var token = ""
@@ -43,6 +44,8 @@ struct AccountSheet: View {
                 Toggle("Message notifications", isOn: Binding(get: { notifications }, set: setNotifications))
                     .disabled(requesting)
             }
+            Toggle("Let others see when I’ve read messages", isOn: $receipts)
+                .onChange(of: receipts) { store.sendsReceipts = receipts }
             if store.mode == .demo {
                 Toggle("Use camera and microphone in new demo calls", isOn: $demoDevices)
             }

@@ -22,7 +22,7 @@ struct ChatView: View {
     private var muted: Bool { store.muted.contains(space.id) }
     private var subtitle: String {
         if space.kind == .direct {
-            guard let peer = space.peer(for: store.me) else { return "Direct message" }
+            guard let peer = store.peer(of: space) else { return "Direct message" }
             return peer.status == .unknown ? peer.email : peer.status.label
         }
         let team = store.teams.first { $0.id == space.teamId }?.name
@@ -76,7 +76,7 @@ struct ChatView: View {
         HStack(spacing: 6) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
-                    Text(space.title).font(.system(size: 18, weight: .semibold)).lineLimit(1)
+                    Text(store.title(of: space)).font(.system(size: 18, weight: .semibold)).lineLimit(1)
                     if space.isPublic { Image(systemName: "globe").foregroundStyle(.secondary).help("Public space") }
                     if space.isLocked { Image(systemName: "lock.fill").foregroundStyle(.secondary) }
                     Button { store.favorite(space.id) } label: {
@@ -142,7 +142,7 @@ struct ChatView: View {
                                 Task { await store.reveal(message) }
                             } label: {
                                 VStack(alignment: .leading) {
-                                    Text(message.personName).font(.callout).foregroundStyle(.secondary)
+                                    Text(store.author(of: message).displayName).font(.callout).foregroundStyle(.secondary)
                                     Text(message.quoteText).lineLimit(2)
                                 }
                             }.buttonStyle(.plain)

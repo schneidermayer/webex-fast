@@ -60,6 +60,7 @@ extension AppStore {
             let ids = Set(currentMessages.map(\.id))
             currentMessages.insert(contentsOf: batch.filter { !ids.contains($0.id) }, at: 0)
             canLoadEarlier = batch.count == Self.pageSize
+            refreshDetails(earlier: true)
             return nil
         }
 
@@ -67,6 +68,10 @@ extension AppStore {
         loaded.insert(roomId)
         if selectedSpaceId == roomId && currentMessages.count <= Self.pageSize {
             canLoadEarlier = page.count == Self.pageSize
+        }
+        if selectedSpaceId == roomId {
+            refreshDetails()
+            Task { await sendReceipt() }
         }
         guard previous != page else { return page.last }
         let ids = Set(page.map(\.id))
@@ -129,7 +134,7 @@ extension AppStore {
         let quote = quotedMessage
         var body = text.trimmed
         if let quote, quote.roomId == roomId {
-            let person = quote.personId == me.id ? me : selectedSpace?.members.first { $0.id == quote.personId }
+            let person = quote.personId == me.id ? me : people[quote.personId]
             body = quote.quoting(as: person?.displayName ?? quote.personName) + "\n\n" + body
         }
         guard let sent = await perform({
@@ -205,6 +210,11 @@ extension AppStore {
         if roomId == selectedSpaceId {
             guard !currentMessages.contains(where: { $0.id == message.id }) else { return }
             currentMessages.append(message)
+            if !message.files.isEmpty { refreshDetails() }
+            Task {
+                await resolve([message.personId])
+                await sendReceipt()
+            }
         }
         cache.saveMessages([message])
 

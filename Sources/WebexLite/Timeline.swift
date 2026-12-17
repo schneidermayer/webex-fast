@@ -7,9 +7,12 @@ struct Timeline: View {
     @Environment(\.scenePhase) private var phase
     @State private var collapsed = Set<String>()
     @State private var deleting: Message?
+    @State private var atBottom = true
+    private static let end = "end"
 
     var body: some View {
         let messages = store.history?.messages ?? store.currentMessages
+        let readers = store.history == nil ? store.readers(of: messages) : [:]
         let threads = MessageThread.group(messages)
         if let page = store.history {
             HStack(spacing: 10) {
@@ -44,9 +47,12 @@ struct Timeline: View {
                         if index == 0 || !Calendar.current.isDate(threads[index - 1].root.created, inSameDayAs: thread.root.created) {
                             day(thread.root.created)
                         }
-                        row(thread.root)
-                        if !thread.replies.isEmpty { replies(thread) }
+                        row(thread.root, readers[thread.root.id])
+                        if !thread.replies.isEmpty { replies(thread, readers) }
                     }
+                    Color.clear.frame(height: 1).id(Self.end)
+                        .onAppear { atBottom = true }
+                        .onDisappear { atBottom = false }
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 14)
@@ -56,10 +62,14 @@ struct Timeline: View {
                     ContentUnavailableView("Start the conversation", systemImage: "bubble.left.and.bubble.right")
                 }
             }
-            .onChange(of: messages.last?.id, initial: true) { _, last in
-                guard store.revealMessageId == nil, let last else { return }
-                reader.scrollTo(last, anchor: .bottom)
+            .onChange(of: messages.last?.id, initial: true) { old, last in
+                guard store.revealMessageId == nil, last != nil,
+                      old == last || atBottom || messages.last?.personId == store.me.id else { return }
+                reader.scrollTo(Self.end, anchor: .bottom)
             }
+            // Reactions, previews and receipts arrive after the messages and make them taller.
+            .onChange(of: store.details) { if atBottom { reader.scrollTo(Self.end, anchor: .bottom) } }
+            .onChange(of: readers) { if atBottom { reader.scrollTo(Self.end, anchor: .bottom) } }
             .task(id: store.revealMessageId) {
                 guard let id = store.revealMessageId else { return }
                 if let parent = messages.first(where: { $0.id == id })?.parentId { collapsed.remove(parent) }
@@ -91,17 +101,20 @@ struct Timeline: View {
         .padding(.horizontal, 8)
     }
 
-    private func row(_ message: Message) -> some View {
-        MessageRow(store: store, message: message, deleting: $deleting)
-            .id(message.id)
+    private func row(_ message: Message, _ readers: [Person]?) -> some View {
+        VStack(spacing: 0) {
+            MessageRow(store: store, message: message, deleting: $deleting)
+            if let readers { SeenBy(people: readers) }
+        }
+        .id(message.id)
     }
 
-    private func replies(_ thread: MessageThread) -> some View {
+    private func replies(_ thread: MessageThread, _ readers: [String: [Person]]) -> some View {
         let hidden = collapsed.contains(thread.id)
         return VStack(alignment: .leading, spacing: 4) {
             if !hidden {
                 VStack(spacing: 0) {
-                    ForEach(thread.replies) { row($0) }
+                    ForEach(thread.replies) { row($0, readers[$0.id]) }
                 }
                 .padding(.leading, 10)
                 .overlay(alignment: .leading) { Capsule().fill(.secondary.opacity(0.7)).frame(width: 2) }
@@ -133,18 +146,19 @@ private struct MessageRow: View {
     let message: Message
     @Binding var deleting: Message?
     @State private var hovered = false
+    @State private var picking = false
 
     private var own: Bool { message.personId == store.me.id }
     private var pinned: Bool { store.pinned.contains(message.id) }
     private var writable: Bool { store.selectedSpace?.canPost(as: store.me) == true }
     var body: some View {
-        let person = own ? store.me : store.selectedSpace?.members.first { $0.id == message.personId }
-        let sender = person?.displayName ?? message.personName
+        let author = store.author(of: message)
+        let reactions = store.details[message.id]?.reactions ?? []
         HStack(alignment: .top, spacing: 12) {
-            Avatar(name: sender, status: person?.status ?? .unknown, size: 31, image: person?.avatar)
+            Avatar(author, size: 31)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 7) {
-                    Text(own ? "You" : sender).lineLimit(1)
+                    Text(own ? "You" : author.displayName).lineLimit(1)
                     Text(message.created, style: .time).font(.caption)
                     if message.updated != nil { Text("Edited").font(.caption) }
                     if pinned { Image(systemName: "pin.fill").font(.caption).foregroundStyle(.orange) }
@@ -160,7 +174,10 @@ private struct MessageRow: View {
                         })
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                ForEach(message.files, id: \.self) { AttachmentButton(store: store, url: $0) }
+                ForEach(Array(message.files.enumerated()), id: \.element) { index, url in
+                    AttachmentView(store: store, message: message, index: index, url: url)
+                }
+                if !reactions.isEmpty { ReactionBar(store: store, message: message, reactions: reactions) }
             }
             Spacer(minLength: 0)
         }
@@ -170,8 +187,10 @@ private struct MessageRow: View {
         .background(store.revealMessageId == message.id ? Color.accentColor.opacity(0.23) : .primary.opacity(hovered ? 0.06 : 0),
                     in: RoundedRectangle(cornerRadius: 9))
         .overlay(alignment: .topTrailing) {
-            if hovered {
+            if hovered || picking {
                 HStack(spacing: 0) {
+                    IconButton("Add reaction", "face.smiling", size: 26) { picking = true }
+                        .popover(isPresented: $picking) { ReactionPicker(store: store, message: message, shown: $picking) }
                     if writable {
                         IconButton("Reply in thread", "arrowshape.turn.up.left", size: 26, action: reply)
                         IconButton("Quote", "quote.opening", size: 26, action: quote)
@@ -195,6 +214,7 @@ private struct MessageRow: View {
             Button("Reply in thread", systemImage: "arrowshape.turn.up.left", action: reply)
             Button("Quote", systemImage: "quote.opening", action: quote)
         }
+        Button("Add reaction", systemImage: "face.smiling") { picking = true }
         Button("Copy", systemImage: "doc.on.doc") { copyToClipboard(message.text) }
         Button(pinned ? "Unpin for me" : "Pin for me", systemImage: "pin") { store.pin(message) }
         if own && writable {

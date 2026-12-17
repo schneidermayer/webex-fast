@@ -78,16 +78,8 @@ struct MercuryClient: Sendable {
 
         struct Payload: Decodable {
             let eventType: String?
-            let activity: Activity?
+            let activity: JSON?
             let encryption: JSON?
-        }
-
-        struct Activity: Decodable {
-            struct Reference: Decodable { let id: String? }
-            let id: String?
-            let verb: String
-            let target: Reference?
-            let object: Reference?
         }
 
         var encryptionMessages: [String]? {
@@ -98,10 +90,17 @@ struct MercuryClient: Sendable {
         // Mercury activity content can be encrypted. Fetch displayable messages from REST.
         var event: WebexEvent? {
             guard data?.eventType?.hasPrefix("conversation.activity") == true,
-                  let activity = data?.activity, let room = activity.target?.id else { return nil }
-            switch activity.verb {
-            case "delete": return .activity(room: room, deleted: activity.object?.id)
-            case "post", "share": return .activity(room: room, message: activity.id)
+                  let activity = data?.activity, let room = activity.target.id.string else { return nil }
+            let object = activity.object
+            let kind = activity["parent"]["type"].string ?? object["parent"]["type"].string
+            switch activity.verb.string {
+            case "add" where object.objectType.string?.hasPrefix("reaction2") == true: return .details(room: room)
+            case "delete" where kind?.hasPrefix("reaction") == true: return .details(room: room)
+            case "acknowledge":
+                guard let person = activity.actor.entryUUID.string ?? activity.actor.id.string else { return nil }
+                return .seen(room: room, person: .webexPerson(person), date: activity.published.date ?? .now)
+            case "delete": return .activity(room: room, deleted: object.id.string)
+            case "post", "share": return .activity(room: room, message: kind == "edit" ? nil : activity.id.string)
             case "update", "edit": return .activity(room: room)
             case "add", "leave", "remove", "assign", "unassign", "updateTitle": return .refresh
             default: return nil

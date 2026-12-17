@@ -28,7 +28,7 @@ struct Composer: View {
             if let message = store.editingMessage ?? store.replyingTo {
                 HStack {
                     Image(systemName: editing ? "pencil" : "arrowshape.turn.up.left")
-                    Text(editing ? "Editing message" : "\(message.personName) · \(message.quoteText)").lineLimit(1)
+                    Text(editing ? "Editing message" : "\(store.author(of: message).displayName) · \(message.quoteText)").lineLimit(1)
                     Spacer()
                     IconButton("Cancel", "xmark", size: 21, action: cancel)
                 }
@@ -39,7 +39,7 @@ struct Composer: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack {
-                            Text(quote.personName).fontWeight(.medium)
+                            Text(store.author(of: quote).displayName).fontWeight(.medium)
                             Button("Go to message") { Task { await store.reveal(quote) } }.buttonStyle(.borderless)
                         }
                         Text(quote.quoteText).lineLimit(2)
@@ -61,7 +61,7 @@ struct Composer: View {
                 .background(.primary.opacity(0.08), in: Capsule())
             }
             HStack(alignment: .bottom, spacing: 12) {
-                TextField("Write a message to \(space.title)", text: input, axis: .vertical)
+                TextField("Write a message to \(store.title(of: space))", text: input, axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(.system(size: 14))
                     .lineLimit(1...7)

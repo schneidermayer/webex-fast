@@ -95,12 +95,13 @@ struct SearchPanel: View {
     @ViewBuilder private func label(_ hit: Hit) -> some View {
         switch hit {
         case .space(let room):
-            Avatar(name: room.title)
-            Text(room.title).lineLimit(1)
+            SpaceAvatar(store: store, space: room)
+            Text(store.title(of: room)).lineLimit(1)
         case .message(let message):
-            Avatar(name: message.personName)
+            let author = store.author(of: message)
+            Avatar(author)
             VStack(alignment: .leading) {
-                Text("\(message.personName) · \(store.spaces.first { $0.id == message.roomId }?.title ?? "")")
+                Text("\(author.displayName) · \(store.spaces.first { $0.id == message.roomId }?.title ?? "")")
                     .font(.caption).foregroundStyle(.secondary)
                 Text(message.quoteText).lineLimit(1)
             }

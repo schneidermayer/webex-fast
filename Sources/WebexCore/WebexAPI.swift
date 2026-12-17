@@ -47,6 +47,16 @@ public final class WebexAPI: WebexBackend {
         return page.items.map(\.model)
     }
 
+    public func people(ids: [String]) async throws -> [Person] {
+        var people: [Person] = []
+        for start in stride(from: 0, to: ids.count, by: 85) {
+            let batch = ids[start..<min(start + 85, ids.count)].joined(separator: ",")
+            let page: ItemsDTO<PersonDTO> = try await request("GET", path: "people", query: ["id": batch])
+            people += page.items.map(\.model)
+        }
+        return people
+    }
+
     public func listTeams() async throws -> [Team] {
         try await list(Team.self, path: "teams")
     }
@@ -144,7 +154,10 @@ public final class WebexAPI: WebexBackend {
         var request = URLRequest(url: url)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let (data, http) = try await send(request)
-        return Download(name: http.suggestedFilename ?? "Attachment", data: data)
+        let name = http.suggestedFilename ?? "Attachment"
+        // Foundation reads raw UTF-8 file names as Latin-1.
+        let repaired = name.data(using: .isoLatin1).flatMap { String(data: $0, encoding: .utf8) }
+        return Download(name: repaired ?? name, data: data)
     }
 
     public func editMessage(id: String, roomId: String, text: String) async throws -> Message {

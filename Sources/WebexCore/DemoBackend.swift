@@ -1,7 +1,11 @@
+import CoreGraphics
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 public actor DemoBackend: WebexBackend {
     private static let agenda = URL(string: "demo://files/Review%20agenda.txt")!
+    private static let mockup = URL(string: "demo://files/Mobile%20layout.png")!
     private let currentUser: Person
     private let teammates: [Person]
     private var teams: [Team]
@@ -9,6 +13,11 @@ public actor DemoBackend: WebexBackend {
     private var discoverable: [Space]
     private var messages: [String: [Message]]
     private var meetings: [Meeting]
+    private var reactions: [String: [Reaction]] = [
+        "m-e6": [Reaction(name: "thumbsup", count: 1, people: ["u-hannes"], ownId: "thumbsup")],
+        "m-d1": [Reaction(name: "celebrate", count: 2, people: ["u-elena", "u-lukas"])],
+        "m-perf-1": [Reaction(name: "heart", count: 1, people: ["u-lukas"]), Reaction(name: "🚀", count: 1, people: ["u-sara"])],
+    ]
     private let eventsChannel = AsyncStream<WebexEvent>.makeStream()
 
     public init() {
@@ -62,7 +71,7 @@ public actor DemoBackend: WebexBackend {
             post("m-l1", "dm-lukas", lukas, 1800, "I’m at the café across the street. Want to join?"),
             post("m-g1", "grp-launch", sara, 600, "Who’s covering the Q&A at the launch?"),
             post("m-g2", "grp-launch", lukas, 420, "I can take it. Send me any questions in advance."),
-            post("m-d1", "grp-design", marco, 3600, "The new icons are ready for review."),
+            post("m-d1", "grp-design", marco, 3600, "The new icons are ready for review.", files: [Self.mockup]),
             post("m-c1", "ch-general", hannes, 300, "Standup is starting. See you there!"),
             post("m-perf-1", "ch-perf", elena, 1200, "Can we show the mobile layout too?"),
             post("m-perf-2", "ch-perf", lukas, 900, "I’ll bring the phone.", parent: "m-perf-1"),
@@ -109,6 +118,70 @@ public actor DemoBackend: WebexBackend {
     public func me() -> Person { currentUser }
     public func people(matching query: String) -> [Person] {
         teammates.filter { $0.displayName.localizedStandardContains(query) || $0.email.localizedStandardContains(query) }
+    }
+
+    public func people(ids: [String]) -> [Person] {
+        (teammates + [currentUser]).filter { ids.contains($0.id) }
+    }
+
+    public func info(roomId: String) -> SpaceInfo {
+        let people = members(roomId: roomId)
+        let last = messages[roomId]?.last?.created ?? .now
+        return SpaceInfo(people: people, seen: Dictionary(uniqueKeysWithValues: people.filter { $0.id != currentUser.id }.map { ($0.id, last) }))
+    }
+
+    public func details(roomId: String, from: Date) -> [String: MessageDetails] {
+        var details: [String: MessageDetails] = [:]
+        for message in messages[roomId] ?? [] {
+            let files = message.files.map { url in
+                SharedFile(name: url.lastPathComponent, size: nil,
+                           preview: url == Self.mockup ? EncryptedImage(url: url, width: 640, height: 400) : nil)
+            }
+            details[message.id] = MessageDetails(reactions: reactions[message.id] ?? [], files: files)
+        }
+        return details
+    }
+
+    public func react(with name: String, to message: Message, by person: Person) {
+        var list = reactions[message.id] ?? []
+        let index = list.firstIndex { $0.name == name } ?? list.endIndex
+        if index == list.endIndex { list.append(Reaction(name: name, count: 0, people: [])) }
+        list[index].count += 1
+        list[index].people.append(person.id)
+        list[index].ownId = name
+        reactions[message.id] = list
+    }
+
+    public func removeReaction(_ id: String, from message: Message, by person: Person) {
+        reactions[message.id] = reactions[message.id]?.compactMap { reaction in
+            var reaction = reaction
+            guard reaction.ownId == id else { return reaction }
+            reaction.ownId = nil
+            reaction.count -= 1
+            reaction.people.removeAll { $0 == person.id }
+            return reaction.count == 0 ? nil : reaction
+        }
+    }
+
+    public func acknowledge(_ message: Message, by person: Person) {}
+
+    public func image(_ picture: EncryptedImage) throws -> Data { try Self.drawing() }
+
+    private static func drawing() throws -> Data {
+        let data = NSMutableData()
+        let colors = [CGColor(red: 0.03, green: 0.43, blue: 0.79, alpha: 1), CGColor(red: 0.2, green: 0.8, blue: 0.6, alpha: 1)]
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: 640, height: 400, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let gradient = CGGradient(colorsSpace: space, colors: colors as CFArray, locations: nil)
+        else { throw WebexError.invalidInput("This file is unavailable.") }
+        context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 640, y: 400), options: [])
+        guard let image = context.makeImage(),
+              let output = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
+        else { throw WebexError.invalidInput("This file is unavailable.") }
+        CGImageDestinationAddImage(output, image, nil)
+        CGImageDestinationFinalize(output)
+        return data as Data
     }
 
     public func listTeams() -> [Team] { teams }
@@ -210,6 +283,7 @@ public actor DemoBackend: WebexBackend {
                 """
             return Download(name: url.lastPathComponent, data: Data(text.utf8))
         }
+        if url == Self.mockup { return Download(name: url.lastPathComponent, data: try Self.drawing()) }
         guard url.isFileURL else { throw WebexError.invalidInput("This file is unavailable.") }
         return try Download(name: url.lastPathComponent, data: Data(contentsOf: url, options: .mappedIfSafe))
     }

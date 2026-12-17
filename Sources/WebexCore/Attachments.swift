@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 public struct Download: Sendable {
     public let name: String
-    let data: Data
+    public let data: Data
 
     public func save(to destination: URL) async throws {
         try data.write(to: destination, options: .atomic)

@@ -11,7 +11,7 @@ struct PeopleView: View {
 
     var body: some View {
         let canManage = !space.isLocked || space.isModerator(store.me)
-        let people = space.members.filter { space.kind != .direct || $0.id != store.me.id }
+        let people = space.members.filter { space.kind != .direct || $0.id != store.me.id }.map(store.profile)
         VStack(spacing: 14) {
             if space.kind != .direct && canManage {
                 HStack {
@@ -30,7 +30,7 @@ struct PeopleView: View {
                 LazyVStack(spacing: 13) {
                     ForEach(people) { person in
                         HStack(spacing: 12) {
-                            Avatar(name: person.displayName, status: person.status, size: 38, image: person.avatar)
+                            Avatar(person, size: 38)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(person.displayName).fontWeight(.medium)
                                 Text(person.email).textSelection(.enabled).foregroundStyle(.secondary)
@@ -93,8 +93,10 @@ struct ContentView: View {
                         Text("Files").font(.headline)
                         ForEach(files) { message in
                             HStack {
-                                ForEach(message.files, id: \.self) { AttachmentButton(store: store, url: $0) }
-                                Text(message.personName).foregroundStyle(.secondary)
+                                ForEach(Array(message.files.enumerated()), id: \.element) { index, url in
+                                    AttachmentView(store: store, message: message, index: index, url: url, height: 110)
+                                }
+                                Text(store.author(of: message).displayName).foregroundStyle(.secondary)
                                 Text(message.created, style: .date).foregroundStyle(.secondary)
                             }
                         }
@@ -113,37 +115,3 @@ struct ContentView: View {
     }
 }
 
-struct AttachmentButton: View {
-    let store: AppStore
-    let url: URL
-    @State private var downloading = false
-
-    var body: some View {
-        Button {
-            downloading = true
-            Task {
-                defer { downloading = false }
-                guard let file = await store.download(url) else { return }
-                let panel = NSSavePanel()
-                panel.nameFieldStringValue = file.name
-                guard await panel.begin() == .OK, let destination = panel.url else { return }
-                do { try await file.save(to: destination) }
-                catch { store.errorBanner = error.localizedDescription }
-            }
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "doc.fill").font(.title2).foregroundStyle(.white)
-                    .frame(width: 42, height: 44).background(Color.webexBlue)
-                Text(store.mode == .demo ? url.lastPathComponent : "Webex file")
-                    .fontWeight(.medium).lineLimit(1).frame(minWidth: 105, alignment: .leading)
-                Image(systemName: downloading ? "hourglass" : "arrow.down.circle.fill").font(.title2)
-            }
-            .padding(.trailing, 10)
-            .background(.primary.opacity(0.1))
-            .clipShape(RoundedRectangle(cornerRadius: 9))
-        }
-        .buttonStyle(.plain)
-        .disabled(downloading)
-        .help("Save file")
-    }
-}

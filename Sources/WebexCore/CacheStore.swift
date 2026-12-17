@@ -85,6 +85,10 @@ public final class CacheStore: @unchecked Sendable {
                 id TEXT NOT NULL,
                 PRIMARY KEY (kind, id)
             );
+            CREATE TABLE IF NOT EXISTS people (
+                id TEXT PRIMARY KEY,
+                payload TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS drafts (
                 room_id TEXT PRIMARY KEY,
                 text TEXT NOT NULL,
@@ -245,6 +249,18 @@ public final class CacheStore: @unchecked Sendable {
     }
 
     func clearCalls() { executeBound("DELETE FROM calls") }
+
+    func savePeople(_ people: [Person]) {
+        save(people, sql: "INSERT OR REPLACE INTO people VALUES (?, ?)") { stmt, person in
+            bind(stmt, 1, person.id)
+            bind(stmt, 2, String(decoding: try encoder.encode(person), as: UTF8.self))
+        }
+    }
+
+    func loadPeople() -> [String: Person] {
+        let people = rows("SELECT payload FROM people") { try? decoder.decode(Person.self, from: Data(colText($0, 0).utf8)) }
+        return Dictionary(people.compactMap { $0 }.map { ($0.id, $0) }) { $1 }
+    }
 
     func marks(_ kind: String) -> Set<String> {
         Set(rows("SELECT id FROM marks WHERE kind = ?", bind: { bind($0, 1, kind) }) { colText($0, 0) })

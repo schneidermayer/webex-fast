@@ -39,6 +39,16 @@ public final class AppStore {
     static let pageSize = 100
     public internal(set) var pinned = Set<String>()
 
+    public internal(set) var people: [String: Person] = [:]
+    var resolved: [String: Date] = [:]
+    public internal(set) var details: [String: MessageDetails] = [:]
+    public internal(set) var seen: [String: [String: Date]] = [:]
+    public internal(set) var pictures: [String: EncryptedImage] = [:]
+    public var sendsReceipts = false
+    @ObservationIgnored var acknowledged: [String: String] = [:]
+    @ObservationIgnored var detailsTask: Task<Void, Never>?
+    @ObservationIgnored private var spacesTask: Task<Void, Never>?
+
     public var revealMessageId: String?
     public internal(set) var history: (messages: [Message], anchor: String)?
     public internal(set) var searchResults: [Message] = []
@@ -184,6 +194,14 @@ public final class AppStore {
         loaded = []
         loadedMembers = []
         searchResults = []
+        people = cache.loadPeople()
+        resolved = [:]
+        details = [:]
+        seen = [:]
+        pictures = [:]
+        acknowledged = [:]
+        detailsTask?.cancel()
+        spacesTask?.cancel()
         teams = cache.loadTeams()
         spaces = cache.loadSpaces()
         meetings = cache.loadMeetings()
@@ -212,6 +230,14 @@ public final class AppStore {
             for await event in stream {
                 guard let self, !Task.isCancelled else { return }
                 await self.handle(event)
+            }
+        }
+        refreshDetails()
+        spacesTask = Task { [weak self] in
+            await self?.loadSpaceInfo()
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(300)) } catch { return }
+                await self?.refreshPeople()
             }
         }
     }
@@ -264,10 +290,16 @@ public final class AppStore {
                 return
             }
             guard let latest = await loadMessages(for: id),
-                  var current = spaces.first(where: { $0.id == id }), latest.created > current.lastActivity else { return }
+                  var current = spaces.first(where: { $0.id == id }), latest.created.isAfter(current.lastActivity) else { return }
             if latest.personId != me.id { received(in: &current) }
             current.lastActivity = latest.created
             upsertSpace(current)
+        case .details(let room):
+            if let id = selectedSpaceId, id.webexResourceId == room || id == room { refreshDetails() }
+        case .seen(let room, let person, let date):
+            guard let id = spaces.first(where: { $0.id == room || $0.id.webexResourceId == room })?.id else { return }
+            seen[id, default: [:]][person] = max(date, seen[id]?[person] ?? .distantPast)
+            if person == me.id { markRead(id) } else { await resolve([person]) }
         case .refresh:
             loadedMembers.removeAll()
             if connectionStatus == .signIn { return }
@@ -284,12 +316,20 @@ public final class AppStore {
         case .incomingCall(let call):
             if canStartCall { incomingCall = call }
         case .connection(let status):
+            if status == .connected { refreshDetails() }
             if connectionStatus == .offline && status == .connected {
                 await syncAll()
             } else if connectionStatus != .offline && connectionStatus != .signIn {
                 connectionStatus = status
             }
         }
+    }
+
+    /// For background work: a failure must not change the connection state or show an error.
+    func quietly<T>(_ action: (any WebexBackend) async throws -> T) async -> T? {
+        let session = cache
+        guard connectionStatus != .offline, let value = try? await action(backend), session === cache else { return nil }
+        return value
     }
 
     func perform<T>(_ action: (any WebexBackend) async throws -> T) async -> T? {

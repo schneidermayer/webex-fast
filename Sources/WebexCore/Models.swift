@@ -18,6 +18,11 @@ public extension String {
     }
 }
 
+extension Date {
+    /// The cache rounds dates slightly, so equal server dates can differ after a restart.
+    func isAfter(_ other: Date) -> Bool { timeIntervalSince(other) > 0.001 }
+}
+
 public extension Set {
     @discardableResult
     mutating func toggle(_ element: Element) -> Bool {
@@ -78,6 +83,8 @@ public struct Space: Identifiable, Hashable, Sendable, Codable {
     public var isReadOnly: Bool
     public var isAnnouncementOnly: Bool
     public var publicDescription: String?
+    /// Webex returns this for direct messages whose other person left.
+    static let untitled = "Empty Title"
     public var isPublic: Bool { publicDescription != nil }
     public var members: [Person]
 
@@ -382,6 +389,9 @@ public enum ConnectionStatus: String, Sendable {
 public enum WebexEvent: Sendable {
     case messageReceived(Message)
     case activity(room: String, message: String? = nil, deleted: String? = nil)
+    /// Reactions or files of messages in the space changed.
+    case details(room: String)
+    case seen(room: String, person: String, date: Date)
     case refresh
     case incomingCall(CallSession)
     case connection(ConnectionStatus)

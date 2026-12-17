@@ -49,6 +49,7 @@ struct WebexLiteApp: App {
                     delegate.store = store
                     store.onUnread = delegate.notify
                     store.onRead = delegate.dismiss
+                    store.sendsReceipts = UserDefaults.standard.bool(forKey: "readReceipts")
                     let demo = CommandLine.arguments.contains("--demo")
                     await store.bootstrap(forceDemo: demo)
                     if !demo, store.mode == .demo, panels.sheet == nil { panels.sheet = .account }

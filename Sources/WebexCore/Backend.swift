@@ -10,6 +10,7 @@ public enum Recipient: Sendable {
 public protocol WebexBackend: Sendable {
     func me() async throws -> Person
     func people(matching query: String) async throws -> [Person]
+    func people(ids: [String]) async throws -> [Person]
     func listTeams() async throws -> [Team]
     func listSpaces() async throws -> [Space]
     func publicSpaces() async throws -> [Space]
@@ -24,6 +25,12 @@ public protocol WebexBackend: Sendable {
     func listMessages(roomId: String, before: String?, max: Int) async throws -> [Message]
     func sendMessage(to recipient: Recipient, text: String, parentId: String?, file: URL?) async throws -> Message
     func download(_ url: URL) async throws -> Download
+    func info(roomId: String) async throws -> SpaceInfo
+    func details(roomId: String, from: Date) async throws -> [String: MessageDetails]
+    func react(with name: String, to message: Message, by person: Person) async throws
+    func removeReaction(_ id: String, from message: Message, by person: Person) async throws
+    func acknowledge(_ message: Message, by person: Person) async throws
+    func image(_ picture: EncryptedImage) async throws -> Data
     func editMessage(id: String, roomId: String, text: String) async throws -> Message
     func deleteMessage(id: String, roomId: String) async throws
     func listMeetings() async throws -> [Meeting]

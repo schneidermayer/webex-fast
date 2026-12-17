@@ -50,9 +50,8 @@ struct DirectoryView: View {
                     if !matchingRooms.isEmpty { Text(calling ? "Call a space" : "Direct messages").font(.headline) }
                     ForEach(matchingRooms) { room in
                         HStack(spacing: 12) {
-                            let peer = room.peer(for: store.me)
-                            Avatar(name: room.title, status: peer?.status ?? .unknown, image: peer?.avatar)
-                            Button(room.title) { Task { await store.selectSpace(room) } }.buttonStyle(.plain)
+                            SpaceAvatar(store: store, space: room)
+                            Button(store.title(of: room)) { Task { await store.selectSpace(room) } }.buttonStyle(.plain)
                             Spacer()
                             IconButton("Message", "bubble.left") { Task { await store.selectSpace(room) } }
                             CallButtons(store: store, space: room)
@@ -63,7 +62,7 @@ struct DirectoryView: View {
                         Text(results == nil ? "People in your spaces" : "People").font(.headline)
                         ForEach(people) { person in
                             HStack(spacing: 12) {
-                                Avatar(name: person.displayName, status: person.status, image: person.avatar)
+                                Avatar(store.profile(person))
                                 Text(person.displayName)
                                 Text(person.email).foregroundStyle(.secondary).textSelection(.enabled)
                                 Spacer()
@@ -99,7 +98,11 @@ struct DirectoryView: View {
 
     private func recentCall(_ call: RecentCall) -> some View {
         HStack(spacing: 12) {
-            Avatar(name: call.title)
+            if let room = store.spaces.first(where: { $0.id == call.spaceId }) {
+                SpaceAvatar(store: store, space: room)
+            } else {
+                Avatar(name: call.title)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text(call.title).fontWeight(.medium)
                 HStack(spacing: 5) {

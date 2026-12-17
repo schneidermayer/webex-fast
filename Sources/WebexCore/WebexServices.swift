@@ -68,6 +68,17 @@ actor WebexServices {
         throw URLError(.httpTooManyRedirects)
     }
 
+    func data(_ url: URL) async throws -> Data {
+        guard Self.trusts(url) else { throw URLError(.badURL) }
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(try await token())", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await session.data(for: request)
+        guard let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else {
+            throw URLError(.badServerResponse)
+        }
+        return data
+    }
+
     private func services() async throws -> JSON {
         if let catalog { return try await catalog.value }
         let task = Task {

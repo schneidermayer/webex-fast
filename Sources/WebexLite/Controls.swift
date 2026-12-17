@@ -52,9 +52,8 @@ struct Avatar: View {
             .frame(width: size, height: size)
             .background(color, in: Circle())
             .overlay {
-                if let image, image.scheme == "https" {
-                    AsyncImage(url: image) { $0.image?.resizable().scaledToFill() }.clipShape(Circle())
-                }
+                RemoteImage(key: image?.absoluteString, pixels: Int(size * 2)) { await ImageLoader.photo(image, size: size * 2) }
+                    .clipShape(Circle())
             }
             .overlay(alignment: .bottomTrailing) {
                 if status != .unknown {
@@ -68,6 +67,30 @@ struct Avatar: View {
                 }
             }
             .accessibilityHidden(true)
+    }
+}
+
+extension Avatar {
+    init(_ person: Person, size: CGFloat = 30) {
+        self.init(name: person.displayName, status: person.status, size: size, image: person.avatar)
+    }
+}
+
+/// The other person’s photo for a direct message, or the picture of a space.
+struct SpaceAvatar: View {
+    let store: AppStore
+    let space: Space
+    var size: CGFloat = 30
+
+    var body: some View {
+        let peer = store.peer(of: space)
+        Avatar(name: store.title(of: space), status: peer?.status ?? .unknown, size: size, image: peer?.avatar)
+            .overlay {
+                if let picture = store.pictures[space.id] {
+                    RemoteImage(key: picture.url.absoluteString, pixels: Int(size * 2)) { await store.image(picture) }
+                        .clipShape(Circle())
+                }
+            }
     }
 }
 

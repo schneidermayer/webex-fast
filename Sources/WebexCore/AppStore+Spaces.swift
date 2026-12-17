@@ -82,8 +82,9 @@ extension AppStore {
             guard let old = previous[room.id] else { return room }
             var space = room
             if room.members.isEmpty { space.members = old.members }
+            if room.title == Space.untitled { space.title = old.title }
             space.unreadCount = old.unreadCount
-            if room.lastActivity > old.lastActivity {
+            if room.lastActivity.isAfter(old.lastActivity) {
                 loaded.remove(room.id)
                 received(in: &space)
             }
@@ -109,7 +110,7 @@ extension AppStore {
         }
     }
 
-    private func isReading(_ id: String) -> Bool {
+    func isReading(_ id: String) -> Bool {
         let chat = section == .messaging || section == .teams && selectedSpace?.kind == .channel
         return viewingMessages && chat && selectedSpaceId == id && (activeCall == nil || isCallMinimized)
     }
@@ -163,7 +164,8 @@ extension AppStore {
         if !tab.includes(room) { tab = .all }
         if filter != .all && !matchingSpaces.contains(where: { $0.id == room.id }) { filter = .all }
         markRead(room.id)
-        if !loaded.contains(room.id) { await loadMessages(for: room.id) }
+        refreshDetails()
+        if !loaded.contains(room.id) { await loadMessages(for: room.id) } else { await sendReceipt() }
     }
 
     func openRoom(_ id: String?) {
@@ -237,19 +239,14 @@ extension AppStore {
 
     public func loadMembers(of roomId: String) async {
         guard connectionStatus != .offline, loadedMembers.insert(roomId).inserted else { return }
-        guard var members = await perform({ try await $0.members(roomId: roomId) }) else {
+        guard let members = await perform({ try await $0.members(roomId: roomId) }) else {
             loadedMembers.remove(roomId)
             return
         }
-        let session = cache
-        if mode == .live, spaces.first(where: { $0.id == roomId })?.kind == .direct,
-           let peer = members.firstIndex(where: { $0.id != me.id }), !members[peer].email.isEmpty,
-           let profile = await people(matching: members[peer].email).first(where: { $0.id == members[peer].id }) {
-            members[peer] = profile
-        }
-        guard session === cache, var room = spaces.first(where: { $0.id == roomId }) else { return }
+        guard var room = spaces.first(where: { $0.id == roomId }) else { return }
         room.members = members
         upsertSpace(room)
+        await resolve(members.map(\.id))
     }
 
     @discardableResult
