@@ -45,8 +45,11 @@ struct Locus: Equatable, Sendable {
     var spaceId: String? { json.conversationUrl.url?.lastPathComponent }
 
     var others: [JSON] {
-        json.participants.array.filter {
-            $0.identity != me.identity && $0.removed.bool != true && ($0.type.string ?? "USER") == "USER"
+        let people = json.participants.array
+        return people.filter {
+            // With only two, the other one counts even if it’s a phone or a room system.
+            $0.identity != me.identity
+                && (people.count <= 2 || $0.removed.bool != true && ($0.type.string ?? "USER") == "USER")
         }
     }
 
