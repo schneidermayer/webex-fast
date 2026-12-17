@@ -501,6 +501,10 @@ struct WebexCoreTests {
         let encoded = Data("ciscospark://us/ROOM/r1".utf8).base64EncodedString().replacingOccurrences(of: "=", with: "")
         #expect(encoded.webexResourceId == room)
         #expect(encoded.webexMessageId("m1").webexResourceId == "m1")
+        let regional = Data("ciscospark://urn:TEAM:eu-central-1_k/ROOM/r1".utf8).base64EncodedString()
+        #expect(regional.webexResourceId == "r1")
+        #expect(regional.webexCluster == "urn:TEAM:eu-central-1_k")
+        #expect(regional.webexMessageId("m1").webexCluster == "urn:TEAM:eu-central-1_k")
         let post = Data(#"{"data":{"eventType":"conversation.activity","activity":{"id":"m2","verb":"post","target":{"id":"r1"}}}}"#.utf8)
         let created = try JSONDecoder().decode(MercuryClient.Frame.self, from: post)
         guard case .activity("r1", "m2", nil) = created.event else {

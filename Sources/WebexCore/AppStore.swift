@@ -58,6 +58,7 @@ public final class AppStore {
     @ObservationIgnored public var onRead: ((String) -> Void)?
 
     private var backend: any WebexBackend
+    var live: WebexAPI? { backend as? WebexAPI }
     private(set) var cache: CacheStore
     public private(set) var hasKeychainToken = false
     private let directory: URL

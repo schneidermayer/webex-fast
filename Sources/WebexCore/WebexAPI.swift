@@ -13,6 +13,7 @@ public final class WebexAPI: WebexBackend {
         tokens = SessionTokens(login)
         baseURL = Self.defaultBaseURL
         session = URLSession(configuration: .ephemeral)
+        services = WebexServices(session: session) { [tokens] in try await tokens!.access() }
     }
 
     private func authorized(_ request: URLRequest) async throws -> URLRequest {
@@ -24,6 +25,7 @@ public final class WebexAPI: WebexBackend {
 
     private let baseURL: URL
     private let session: URLSession
+    let services: WebexServices
 
     public init(token: String, baseURL: URL = defaultBaseURL, session: URLSession = URLSession(configuration: .ephemeral)) {
         self.token = token
@@ -31,6 +33,7 @@ public final class WebexAPI: WebexBackend {
         cacheKey = token
         self.baseURL = baseURL
         self.session = session
+        services = WebexServices(session: session) { token }
     }
 
     public func me() async throws -> Person {
@@ -230,7 +233,7 @@ public final class WebexAPI: WebexBackend {
     }
 
     public func events() -> AsyncStream<WebexEvent> {
-        let mercury = MercuryClient(token: token, tokens: tokens, session: session)
+        let mercury = MercuryClient(services: services, session: session)
         return AsyncStream { continuation in
             let task = Task {
                 do {
