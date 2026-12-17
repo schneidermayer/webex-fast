@@ -32,6 +32,8 @@ actor WebexServices {
         return [".wbx2.com", ".webex.com", ".ciscospark.com"].contains { host.hasSuffix($0) }
     }
 
+    private var site: URL?
+
     func access() async throws -> String { try await token() }
 
     @discardableResult
@@ -105,6 +107,19 @@ actor WebexServices {
             if let url = parts?.url, Self.trusts(url) { return url }
         }
         return home
+    }
+
+    func meetingSite() async throws -> URL {
+        if let site { return site }
+        let user = try await send("GET", address(of: "identity").appending(path: "identity/scim/v1/Users/me")).0
+        let preferred = user.userPreferences.array.compactMap(\.string)
+            .first { $0.contains("preferredWebExSite") }?.split(separator: "\"").last.map(String.init)
+        let names = [preferred].compactMap { $0 } + user.trainSiteNames.array.compactMap(\.string)
+        guard let found = names.lazy.compactMap({ URL(string: "https://\($0.prefix { $0 != "#" })") }).first(where: Self.trusts) else {
+            throw WebexError.invalidInput("Your account has no Webex meeting site.")
+        }
+        site = found
+        return found
     }
 
     func device() async throws -> Device {

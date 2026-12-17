@@ -178,11 +178,22 @@ actor LocusClient {
         var body = Self.joinBody(device: device, correlation: correlation, roap: .relayRequest)
         let url: URL
         switch target {
-        case .person(let address), .meeting(let address, _):
+        case .person(let address):
             body["invitee"] = ["address": .string(address)]
             url = try await services.address(of: "locus").appending(path: "loci/call")
+        case .meeting(let address, _):
+            body["invitee"] = ["address": .string(address)]
+            // Without this token Webex may treat us as a guest.
+            if let token = try? await meeting("v1/meetingInfo", [
+                "supportHostKey": true, "supportCountryList": true, "disableWebRedirect": true, "sipUrl": .string(address),
+            ]).permissionToken { body["permissionToken"] = token }
+            url = try await services.address(of: "locus").appending(path: "loci/call")
         case .space(let id):
-            url = try await callAddress(space: id).appending(path: "participant")
+            let meeting = try await spaceMeeting(id)
+            guard let address = meeting.meetingJoinUrl.string ?? meeting.sipUrl.string else { throw URLError(.badServerResponse) }
+            body["invitee"] = ["address": .string(address)]
+            body["permissionToken"] = meeting.permissionToken
+            url = try await services.address(of: "locus").appending(path: "loci/call")
         case .incoming(let call):
             url = call.appending(path: "participant")
         }
@@ -211,12 +222,20 @@ actor LocusClient {
         }
     }
 
-    private func callAddress(space id: String) async throws -> URL {
+    /// Calls in group spaces are instant meetings on the person's Webex site.
+    private func spaceMeeting(_ id: String) async throws -> JSON {
         let base = try await services.address(of: "conversation", cluster: id.webexCluster)
-        let conversation = try await send("GET", base.appending(path: "conversations/\(id.webexResourceId)"),
-                                          query: ["activitiesLimit": "0"]).0
-        guard let url = conversation.locusUrl.url else { throw WebexError.invalidInput("Calls aren’t available in this space.") }
-        return url
+        let space = try await send("GET", base.appending(path: "conversations/\(id.webexResourceId)"),
+                                   query: ["activitiesLimit": "0", "includeParticipants": "true"]).0
+        let people = space.participants.items.array.map { ["email": $0.emailAddress, "ciUserUuid": $0.entryUUID] as JSON }
+        return try await meeting("v2/meetings/spaceInstant", [
+            "title": space.displayName, "spaceUrl": space["url"], "keyUrl": space.encryptionKeyUrl,
+            "kroUrl": space.kmsResourceObjectUrl, "invitees": .array(people), "schedule": false,
+        ])
+    }
+
+    private func meeting(_ path: String, _ body: JSON) async throws -> JSON {
+        try await send("POST", services.meetingSite().appending(path: "wbxappapi/\(path)"), body: body).0
     }
 
     func alert(_ call: URL) async {

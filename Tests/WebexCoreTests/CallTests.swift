@@ -343,10 +343,12 @@ struct NativeCallTests {
         }
         let updates = try start(.space("r1"))
         defer { updates.cancel() }
-        await until("joins") { CallServer.requests.contains { $0.method == "POST" } }
-        let join = try #require(CallServer.requests.first { $0.method == "POST" })
-        #expect(join.path == CallServer.call.path + "/participant")
-        #expect(join.body.fields["invitee"] == nil)
+        await until("joins") { CallServer.requests.contains { $0.path.hasSuffix("/loci/call") } }
+        let meeting = try #require(CallServer.requests.first { $0.path.hasSuffix("/spaceInstant") })
+        #expect(meeting.body.invitees.array.first?.email.string == "me@example.org")
+        let join = try #require(CallServer.requests.first { $0.path.hasSuffix("/loci/call") })
+        #expect(join.body.invitee.address.string == "https://example.webex.com/join")
+        #expect(join.body.permissionToken.string == "permission")
         var relay = RoapMessage(.relayResponse, seq: 0)
         relay.headers = ["x-cisco-turn-url=turn:a", "x-cisco-turn-username=u", "x-cisco-turn-password=p"]
         await client.receive(.roap(relay, correlation: try #require(join.body.correlationId.string)))

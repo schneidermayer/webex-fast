@@ -132,13 +132,19 @@ final class CallServer: URLProtocol, @unchecked Sendable {
         ]]
         switch (entry.method, url.path) {
         case (_, let path) where path.hasSuffix("/catalog"):
-            return (200, ["serviceLinks": ["locus": .string(Self.host), "wdm": "https://wdm-k.wbx2.com/wdm/api/v1",
+            return (200, ["serviceLinks": ["locus": .string(Self.host), "wdm": "https://wdm-k.wbx2.com/wdm/api/v1", "identity": "https://identity.webex.com",
                                            "conversation": "https://conv-k.wbx2.com/conversation/api/v1"]], [:])
         case (_, let path) where path.contains("/devices"):
             if state.slowRegistration { try? await Task.sleep(for: .milliseconds(300)) }
             return (200, ["url": .string(Self.device.absoluteString), "webSocketUrl": "wss://mercury-k.wbx2.com/v1", "userId": "me"], [:])
         case ("GET", let path) where path.hasSuffix("/conversations/r1"):
-            return (200, ["locusUrl": .string(Self.call.absoluteString)], [:])
+            return (200, ["url": .string(url.absoluteString), "participants": ["items": [["emailAddress": "me@example.org", "entryUUID": "me"]]]], [:])
+        case ("GET", let path) where path.hasSuffix("/Users/me"):
+            return (200, ["trainSiteNames": ["example.webex.com"]], [:])
+        case ("POST", let path) where path.hasSuffix("/spaceInstant"):
+            return (200, ["meetingJoinUrl": "https://example.webex.com/join", "permissionToken": "permission"], [:])
+        case ("POST", let path) where path.hasSuffix("/meetingInfo"):
+            return (200, ["permissionToken": "permission"], [:])
         case ("GET", let path) where path.hasSuffix("/loci"):
             return (200, ["loci": [state.locus], "locusUrls": []], [:])
         case ("POST", _):
