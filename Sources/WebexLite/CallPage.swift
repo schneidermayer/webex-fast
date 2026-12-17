@@ -29,14 +29,17 @@ let callPage = """
     function useMicrophone(track) {
       microphone = track;
       track.enabled = !muted;
-      track.onended = async () => {
-        if (closed) return;
-        try {
-          const stream = await navigator.mediaDevices.getUserMedia({audio: voice});
-          useMicrophone(stream.getAudioTracks()[0]);
-          await audio?.sender.replaceTrack(microphone);
-        } catch { report("microphoneLost"); }
-      };
+      track.onended = reopenMicrophone;
+    }
+
+    async function reopenMicrophone() {
+      if (closed) return;
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({audio: voice});
+        if (closed) return stream.getTracks().forEach(track => track.stop());
+        useMicrophone(stream.getAudioTracks()[0]);
+        await audio?.sender.replaceTrack(microphone);
+      } catch { report("microphoneLost"); }
     }
 
     function useCamera(track) {
@@ -137,6 +140,7 @@ let callPage = """
     function setMuted(value) {
       muted = value;
       if (microphone) microphone.enabled = !value;
+      if (!value && microphone?.readyState === "ended") reopenMicrophone();
     }
 
     async function setVideo(on) {
@@ -152,9 +156,10 @@ let callPage = """
       }
       if (!connection || closed) return false;
       await video.sender.replaceTrack(camera);
-      if (!camera || video.direction === "sendrecv") return false;
+      if (!camera) return false;
       video.direction = "sendrecv";
-      return true;
+      // An earlier offer may have failed, so only what was negotiated counts.
+      return !["sendrecv", "sendonly"].includes(video.currentDirection);
     }
 
     async function startSharing() {
@@ -167,8 +172,10 @@ let callPage = """
         // Nobody cancels a picker this fast: macOS refused to show it.
         return refused && performance.now() - started > 400 ? "cancelled" : "failed";
       }
-      [screen] = stream.getVideoTracks();
-      if (closed || !connection) { screen.stop(); return "cancelled"; }
+      const [track] = stream.getVideoTracks();
+      if (closed || !connection) { track.stop(); return "cancelled"; }
+      await stopSharing();
+      screen = track;
       screen.contentHint = "detail";
       screen.onended = () => report("shareEnded");
       await slides.sender.replaceTrack(screen);
