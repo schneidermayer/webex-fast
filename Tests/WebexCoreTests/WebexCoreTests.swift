@@ -631,6 +631,9 @@ struct WebexCoreTests {
     @Test func editingPreservesDraftAndFailuresKeepText() async throws {
         let store = try await demoStore()
         let own = try #require(store.currentMessages.first { $0.personId == store.me.id })
+        #expect(store.editLastOwnMessage())
+        #expect(store.editingMessage == store.currentMessages.last { $0.personId == store.me.id && $0.files.isEmpty })
+        store.beginEditing(nil)
         store.updateDraft("Unsent draft", for: own.roomId)
         store.beginEditing(own)
         store.editText = "Corrected"

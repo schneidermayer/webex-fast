@@ -107,6 +107,13 @@ extension AppStore {
         editText = message?.text ?? ""
     }
 
+    /// Edits the latest own text message, like ↑ in the Webex desktop app.
+    @discardableResult public func editLastOwnMessage() -> Bool {
+        guard let message = currentMessages.last(where: { $0.personId == me.id && $0.files.isEmpty }) else { return false }
+        beginEditing(message)
+        return true
+    }
+
     public func attachmentInfo(_ url: URL) async -> SharedFile? {
         if let info = fileInfo[url] { return info }
         guard let info = await quietly({ try await $0.attachmentInfo(url) }) else { return nil }

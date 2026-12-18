@@ -36,6 +36,16 @@ final class DemoUITests {
         try await see("Demo message")
     }
 
+    @Test func upArrowEditsLastMessage() async throws {
+        try await type("Demo message", into: "Write a message to Elena Novak")
+        try await press("Send")
+        try await see("Demo message")
+        for down in [true, false] {
+            CGEvent(keyboardEventSource: nil, virtualKey: 0x7E, keyDown: down)?.postToPid(process.processIdentifier)
+        }
+        try await see("Editing message")
+    }
+
     @Test func threadReply() async throws {
         try await press("Reply to thread")
         try await type("Demo reply", into: "Write a message to Elena Novak")

@@ -112,6 +112,10 @@ struct Composer: View {
             .focused($focused)
             .id(space.id) // ⌘Z must not bring back text from another space.
             .onExitCommand(perform: cancel)
+            .onKeyPress(.upArrow) {
+                guard !editing, input.wrappedValue.isEmpty, file == nil, store.editLastOwnMessage() else { return .ignored }
+                return .handled
+            }
             .onSubmit {
                 if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
                     if let editor {
