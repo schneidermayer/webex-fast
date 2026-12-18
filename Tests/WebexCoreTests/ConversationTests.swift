@@ -45,6 +45,13 @@ struct ConversationTests {
         #expect(server.requests == ["create", "kms://room", "kms://denied", "kms://parent"])
     }
 
+    @Test func typingGoesToTheRoomsConversationService() async throws {
+        try await server.api.typing(true, in: roomId)
+        try await server.api.typing(false, in: roomId)
+        #expect(server.posts.map(\.eventType) == ["status.start_typing", "status.stop_typing"])
+        #expect(server.posts.map(\.conversationId) == ["r1", "r1"])
+    }
+
     @Test func reactionUsesRoomKeyAndParentSignature() async throws {
         let message = Message(id: roomId.webexMessageId("m1"), roomId: roomId, personId: "p", personName: "",
                               personEmail: "", text: "Hello")

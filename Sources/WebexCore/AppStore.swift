@@ -33,11 +33,13 @@ public final class AppStore {
     public var quotedMessage: Message?
     public internal(set) var editingMessage: Message?
     public var editText = ""
-    public var attachments: [String: URL] = [:]
+    public var attachments: [String: [URL]] = [:]
     @ObservationIgnored var fileInfo: [URL: SharedFile] = [:]
     public internal(set) var sending = Set<String>()
     public internal(set) var loading = Set<String>()
     public internal(set) var canLoadEarlier = false
+    /// Messages after this date were unread when the space opened.
+    public internal(set) var unreadSince: Date?
     var loaded = Set<String>()
     var loadedMembers = Set<String>()
     static let pageSize = 100
@@ -48,11 +50,15 @@ public final class AppStore {
     public internal(set) var details: [String: MessageDetails] = [:]
     public internal(set) var seen: [String: [String: Date]] = [:]
     public internal(set) var pictures: [String: EncryptedImage] = [:]
+    /// When each person last started typing, by space.
+    public internal(set) var typing: [String: [String: Date]] = [:]
+    @ObservationIgnored var typingSent: [String: Date] = [:]
     public var sendsReceipts = false
     /// My changes that the server’s summaries may not include yet.
     @ObservationIgnored var reacted: [String: [String: (ownId: String?, date: Date)]] = [:]
     @ObservationIgnored var acknowledged: [String: String] = [:]
     @ObservationIgnored var detailsTask: Task<Void, Never>?
+    @ObservationIgnored var detailsScope = DetailsScope.latest
     @ObservationIgnored var spacesTask: Task<Void, Never>?
     @ObservationIgnored var readersTask: Task<Void, Never>?
     @ObservationIgnored var informed = Set<String>()
@@ -261,6 +267,7 @@ public final class AppStore {
         details = [:]
         seen = [:]
         pictures = [:]
+        typing = [:]
         acknowledged = [:]
         reacted = [:]
         informed = []
@@ -354,7 +361,13 @@ public final class AppStore {
             }
             await catchUp(id)
         case .details(let room):
-            if let id = selectedSpaceId, id.webexResourceId == room || id == room { refreshDetails() }
+            if let id = selectedSpaceId, id.webexResourceId == room || id == room { refreshDetails(.latest) }
+        case .edited(let room, let message):
+            guard let id = space(for: room)?.id else { return }
+            await reload(id.webexMessageId(message), in: id)
+        case .typing(let room, let person, let active):
+            guard let id = space(for: room)?.id, person != me.id else { return }
+            typing[id, default: [:]][person] = active ? .now : nil
         case .seen(let room, let person, let date):
             guard let id = space(for: room)?.id else { return }
             seen[id, default: [:]][person] = max(date, seen[id]?[person] ?? .distantPast)

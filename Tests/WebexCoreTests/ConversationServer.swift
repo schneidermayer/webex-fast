@@ -103,6 +103,9 @@ final class ConversationServer {
                               ["type": "reactionSummary", "activity": ["encryptionKeyUrl": "kms://denied"]],
                               ["type": "reactionSummary", "activity": summary]]],
             ]]
+        case ("POST", "/status/typing") where url.host == "eu.wbx2.com":
+            posts.append(try JSON(request.bodyData))
+            return [:]
         case ("POST", "/conversations/r1/activities"):
             posts.append(try JSON(request.bodyData))
             return ["id": "heart-id"]

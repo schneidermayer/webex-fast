@@ -10,12 +10,14 @@ struct Timeline: View {
     @State private var atBottom = true
     @State private var resized = Date.distantPast
     @State private var anchor: String?
+    @State private var unreadShown = false
     private static let end = "end"
 
     var body: some View {
         let messages = store.history?.messages ?? store.currentMessages
         let readers = store.history == nil ? store.readers(of: messages) : [:]
         let threads = MessageThread.group(messages)
+        let unread = store.history == nil ? store.firstUnread(in: messages) : nil
         if let page = store.history {
             HStack(spacing: 10) {
                 Text("Cached history").foregroundStyle(.secondary)
@@ -54,8 +56,17 @@ struct Timeline: View {
                         if index == 0 || !Calendar.current.isDate(threads[index - 1].root.created, inSameDayAs: thread.root.created) {
                             day(thread.root.created)
                         }
-                        row(thread.root, readers[thread.root.id], after: index == 0 ? nil : threads[index - 1].standalone)
-                        if !thread.replies.isEmpty { replies(thread, readers) }
+                        if let parent = thread.root.parentId, index == 0 || threads[index - 1].root.parentId != parent {
+                            // The thread starts before the loaded messages.
+                            Button("Reply in a thread", systemImage: "arrowshape.turn.up.left") {
+                                Task { await store.revealParent(of: thread.root) }
+                            }
+                            .buttonStyle(.borderless).font(.caption).foregroundStyle(.secondary)
+                            .padding(.leading, 52).padding(.top, 8)
+                        }
+                        row(thread.root, readers[thread.root.id], after: index == 0 ? nil : threads[index - 1].standalone,
+                            unread: unread)
+                        if !thread.replies.isEmpty { replies(thread, readers, unread: unread) }
                     }
                     Color.clear.frame(height: 1).id(Self.end)
                         .onAppear { atBottom = true }
@@ -76,6 +87,11 @@ struct Timeline: View {
                 }
             }
             .onChange(of: messages.last?.id, initial: true) { old, last in
+                if !unreadShown, let unread {
+                    unreadShown = true
+                    reader.scrollTo(unread, anchor: .top)
+                    return
+                }
                 guard store.revealMessageId == nil, last != nil,
                       old == last || atBottom || messages.last?.personId == store.me.id else { return }
                 reader.scrollTo(Self.end, anchor: .bottom)
@@ -136,9 +152,10 @@ struct Timeline: View {
         .padding(.horizontal, 8)
     }
 
-    private func row(_ message: Message, _ readers: [Person]?, after previous: Message?) -> some View {
-        let continued = previous.map(message.continues) == true && !store.pinned.contains(message.id)
-        return VStack(spacing: 0) {
+    private func row(_ message: Message, _ readers: [Person]?, after previous: Message?, unread: String?) -> some View {
+        let continued = previous.map(message.continues) == true && !store.pinned.contains(message.id) && message.id != unread
+        return VStack(alignment: .leading, spacing: 0) {
+            if message.id == unread { newMessages }
             MessageRow(store: store, message: message, author: store.author(of: message),
                        reactions: store.details[message.id]?.reactions ?? [],
                        writable: space.canPost(as: store.me), continued: continued, deleting: $deleting)
@@ -147,13 +164,24 @@ struct Timeline: View {
         .id(message.id)
     }
 
-    private func replies(_ thread: MessageThread, _ readers: [String: [Person]]) -> some View {
+    private var newMessages: some View {
+        HStack {
+            Rectangle().fill(.red.opacity(0.6)).frame(height: 1)
+            Text("New").font(.caption.weight(.semibold)).foregroundStyle(.red)
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, 8)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("New messages")
+    }
+
+    private func replies(_ thread: MessageThread, _ readers: [String: [Person]], unread: String?) -> some View {
         let hidden = collapsed.contains(thread.id)
         return VStack(alignment: .leading, spacing: 4) {
             if !hidden {
                 VStack(spacing: 0) {
                     ForEach(Array(thread.replies.enumerated()), id: \.element.id) { index, reply in
-                        row(reply, readers[reply.id], after: index == 0 ? nil : thread.replies[index - 1])
+                        row(reply, readers[reply.id], after: index == 0 ? nil : thread.replies[index - 1], unread: unread)
                     }
                 }
                 .padding(.leading, 10)
@@ -217,7 +245,7 @@ private struct MessageRow: View {
                     .foregroundStyle(.secondary)
                 }
                 if !message.text.isEmpty {
-                    MessageText(text: message.displayText)
+                    MessageText(text: message.displayText, mentions: message.mentions)
                         .font(.system(size: 14))
                         .lineSpacing(3)
                         .textSelection(.enabled)
@@ -234,7 +262,9 @@ private struct MessageRow: View {
         .padding(.top, continued ? 2 : 9)
         .padding(.bottom, 3)
         .contentShape(Rectangle())
-        .background(store.revealMessageId == message.id ? Color.accentColor.opacity(0.23) : .primary.opacity(hovered ? 0.06 : 0),
+        .background(store.revealMessageId == message.id ? Color.accentColor.opacity(0.23)
+                        : store.mentionsMe(message) ? .orange.opacity(hovered ? 0.18 : 0.11)
+                        : .primary.opacity(hovered ? 0.06 : 0),
                     in: RoundedRectangle(cornerRadius: 9))
         .overlay(alignment: .topTrailing) {
             if hovered || picking {
@@ -288,6 +318,7 @@ private struct MessageRow: View {
 
 private struct MessageText: View {
     let text: String
+    var mentions: [String] = []
 
     var body: some View {
         if text.hasPrefix("> ") {
@@ -308,6 +339,15 @@ private struct MessageText: View {
 
     private func formatted(_ value: String) -> Text {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return Text((try? AttributedString(markdown: value, options: options)) ?? AttributedString(value))
+        var text = (try? AttributedString(markdown: value, options: options)) ?? AttributedString(value)
+        for mention in Set(mentions) {
+            var start = text.startIndex
+            while let range = text[start...].range(of: mention) {
+                text[range].swiftUI.foregroundColor = .accentColor
+                text[range].inlinePresentationIntent = .stronglyEmphasized
+                start = range.upperBound
+            }
+        }
+        return Text(text)
     }
 }

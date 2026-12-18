@@ -109,6 +109,10 @@ struct MercuryClient: Sendable {
 
         // Mercury activity content can be encrypted. Fetch displayable messages from REST.
         var event: WebexEvent? {
+            if eventType == "status.start_typing" || eventType == "status.stop_typing" {
+                guard let room = data.conversationId.string, let person = data.actor.id.string else { return nil }
+                return .typing(room: room, person: .webexPerson(person), active: eventType == "status.start_typing")
+            }
             let activity = data.activity
             guard eventType.hasPrefix("conversation.activity"), let room = activity.target.id.string else { return nil }
             let object = activity.object
@@ -120,7 +124,10 @@ struct MercuryClient: Sendable {
                 guard let person = activity.actor.entryUUID.string ?? activity.actor.id.string else { return nil }
                 return .seen(room: room, person: .webexPerson(person), date: activity.published.date ?? .now)
             case "delete": return .activity(room: room, deleted: object.id.string)
-            case "post", "share": return .activity(room: room, message: kind == "edit" ? nil : activity.id.string)
+            case "post", "share":
+                guard kind == "edit" else { return .activity(room: room, message: activity.id.string) }
+                guard let id = activity["parent"]["id"].string ?? object["parent"]["id"].string else { return .activity(room: room) }
+                return .edited(room: room, message: id)
             case "update", "edit": return .activity(room: room)
             case "add", "leave", "remove", "assign", "unassign", "updateTitle": return .refresh
             default: return nil

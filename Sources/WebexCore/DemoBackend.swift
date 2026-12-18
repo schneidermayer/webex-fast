@@ -273,9 +273,9 @@ public actor DemoBackend: WebexBackend {
                 • Collect feedback on the icons
                 • Agree on next steps
                 """
-            return Download(name: url.lastPathComponent, data: Data(text.utf8))
+            return try Download(name: url.lastPathComponent, data: Data(text.utf8))
         }
-        if url == Self.mockup { return Download(name: url.lastPathComponent, data: try Self.drawing()) }
+        if url == Self.mockup { return try Download(name: url.lastPathComponent, data: Self.drawing()) }
         guard url.isFileURL else { throw WebexError.invalidInput("This file is unavailable.") }
         return try Download(name: url.lastPathComponent, data: Data(contentsOf: url, options: .mappedIfSafe))
     }

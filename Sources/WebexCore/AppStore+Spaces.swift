@@ -185,6 +185,7 @@ extension AppStore {
         if selectedSpaceId != room.id { openRoom(room.id) }
         if !tab.includes(room) { tab = .all }
         if filter != .all && !matchingSpaces.contains(where: { $0.id == room.id }) { filter = .all }
+        noteUnread(in: room)
         markRead(room.id)
         refreshDetails()
         if !loaded.contains(room.id) { await loadMessages(for: room.id) } else { await sendReceipt() }
