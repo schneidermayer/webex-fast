@@ -323,7 +323,8 @@ struct WebexCoreTests {
         #expect(download.name == "Review agenda.txt")
         let destination = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: destination) }
-        try await download.save(to: destination)
+        try download.save(to: destination)
+        #expect(!FileManager.default.fileExists(atPath: download.file.path))
         let agenda = try String(contentsOf: destination, encoding: .utf8)
         #expect(agenda.contains("Design review"))
     }

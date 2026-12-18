@@ -1,22 +1,36 @@
 import Foundation
 import UniformTypeIdentifiers
 
+/// A file downloaded to a temporary location, so large files never sit in memory.
 public struct Download: Sendable {
     public let name: String
-    public let data: Data
+    public let file: URL
 
-    public func save(to destination: URL) async throws {
-        try data.write(to: destination, options: .atomic)
+    init(name: String, file: URL) {
+        self.name = name
+        self.file = file
+    }
+
+    init(name: String, data: Data) throws {
+        self.init(name: name, file: URL.temporaryDirectory.appending(path: UUID().uuidString))
+        try data.write(to: file)
+    }
+
+    /// Moves the file, replacing what the destination held.
+    public func save(to destination: URL) throws {
+        try? FileManager.default.removeItem(at: destination)
+        try FileManager.default.moveItem(at: file, to: destination)
     }
 }
 
 struct Upload {
+    static let limit = 100_000_000
     let boundary = UUID().uuidString
     let body = URL.temporaryDirectory.appending(path: UUID().uuidString)
 
     func write(_ file: URL, fields: [String: String]) throws {
         let values = try file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
-        guard values.isRegularFile == true, let size = values.fileSize, size <= 100_000_000 else {
+        guard values.isRegularFile == true, let size = values.fileSize, size <= Self.limit else {
             throw WebexError.invalidInput("Choose a file up to 100 MB.")
         }
 

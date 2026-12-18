@@ -8,7 +8,7 @@ struct AttachmentView: View {
     let index: Int
     let url: URL
     var height: CGFloat = 280
-    private static let previews = URL.temporaryDirectory.appending(path: "webex-fast-previews", directoryHint: .isDirectory)
+    static let previews = URL.temporaryDirectory.appending(path: "webex-fast-previews", directoryHint: .isDirectory)
 
     /// Opened files stay until the app quits, because Quick Look can pass them on to another app.
     static func removePreviews() { try? FileManager.default.removeItem(at: previews) }
@@ -117,26 +117,32 @@ struct AttachmentView: View {
             let folder = Self.previews.appending(path: UUID().uuidString, directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let target = folder.appending(path: URL(filePath: download.name).lastPathComponent)
-            try await download.save(to: target)
+            try download.save(to: target)
             opened = target
         }
     }
 
+    /// Asks where to save first, then downloads straight there.
     private func save() {
-        fetch { download in
+        Task {
+            var name = file?.name
+            if name == nil || name == "Webex file" { name = await store.attachmentInfo(url)?.name }
             let panel = NSSavePanel()
-            panel.nameFieldStringValue = download.name
+            panel.nameFieldStringValue = name ?? "Attachment"
             guard await panel.begin() == .OK, let destination = panel.url else { return }
-            try await download.save(to: destination)
+            fetch { try $0.save(to: destination) }
         }
     }
 
-    private func fetch(_ action: @escaping @MainActor (Download) async throws -> Void) {
+    private func fetch(_ action: @escaping @MainActor (Download) throws -> Void) {
         downloading = true
         Task {
             defer { downloading = false }
             guard let download = await store.download(url) else { return }
-            do { try await action(download) } catch { store.errorBanner = error.localizedDescription }
+            do { try action(download) } catch {
+                try? FileManager.default.removeItem(at: download.file)
+                store.errorBanner = error.localizedDescription
+            }
         }
     }
 }

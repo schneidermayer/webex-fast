@@ -25,15 +25,15 @@ extension AppStore {
         space.kind == .channel && teams.first { $0.id == space.teamId }?.name == space.title ? "General" : space.title
     }
 
-    /// Groups readers by the last message they read.
+    /// Groups readers by the last of the chronological `messages` they read.
     public func readers(of messages: [Message]) -> [String: [Person]] {
         guard let room = messages.first?.roomId, let seen = seen[room] else { return [:] }
-        let messages = messages.sorted { $0.created < $1.created }
         var readers: [String: [Person]] = [:]
+        var unread = 0
         for (id, date) in seen.sorted(by: { ($0.value, $0.key) < ($1.value, $1.key) }) where id != me.id {
-            guard let message = messages.last(where: { !$0.created.isAfter(date) }), message.personId != id,
-                  let person = people[id] else { continue }
-            readers[message.id, default: []].append(person)
+            while unread < messages.count, !messages[unread].created.isAfter(date) { unread += 1 }
+            guard unread > 0, messages[unread - 1].personId != id, let person = people[id] else { continue }
+            readers[messages[unread - 1].id, default: []].append(person)
         }
         return readers
     }
@@ -122,26 +122,45 @@ extension AppStore {
         }
     }
 
-    func refreshDetails(earlier: Bool = false) {
+    /// How much `refreshDetails` reads. Each scope includes the ones before it.
+    enum DetailsScope: Comparable {
+        /// The newest activities, enough for new reactions and files.
+        case latest
+        /// Every loaded message.
+        case history
+        /// Every loaded message, the space and its readers.
+        case full
+    }
+
+    func refreshDetails(_ scope: DetailsScope = .full) {
         guard let roomId = selectedSpaceId else { return }
         detailsTask?.cancel()
+        // Don't lose what a cancelled refresh would have read.
+        let scope = max(scope, detailsScope)
+        detailsScope = scope
         detailsTask = Task {
             // Several events often arrive together.
             do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
             let messages = currentMessages
-            guard let first = messages.first, selectedSpaceId == roomId else { return }
-            async let people: Void = resolve(messages.map(\.personId))
-            if !earlier { await loadInfo(roomId) }
-            await people
-            await resolveReaders(roomId)
+            guard let first = messages.first, selectedSpaceId == roomId else {
+                detailsScope = .latest
+                return
+            }
+            if scope > .latest {
+                async let people: Void = resolve(messages.map(\.personId))
+                if scope == .full { await loadInfo(roomId) }
+                await people
+                await resolveReaders(roomId)
+            }
             guard !Task.isCancelled, let found = await quietly({
-                try await $0.details(roomId: roomId, from: first.created)
+                try await $0.details(roomId: roomId, from: scope == .latest ? .distantFuture : first.created)
             }), !Task.isCancelled else { return }
+            detailsScope = .latest
             merge(found)
             // Retry while Webex catches up with local reactions.
             guard !reacted.isEmpty else { return }
             do { try await Task.sleep(for: .seconds(10)) } catch { return }
-            refreshDetails()
+            refreshDetails(.latest)
         }
     }
 
@@ -179,7 +198,7 @@ extension AppStore {
         guard session === cache else { return }
         if let id {
             if own == nil { setReaction(name, on: message.id, ownId: id) }
-            refreshDetails()
+            refreshDetails(.latest)
         } else {
             setReaction(name, on: message.id, ownId: own)
             reacted[message.id]?[name] = nil

@@ -143,28 +143,43 @@ public final class WebexAPI: WebexBackend {
         return dto.model
     }
 
-    private func attachment(_ url: URL, method: String) async throws -> (SharedFile, Data) {
+    private func attachment(_ url: URL, method: String) async throws -> URLRequest {
         guard url.scheme == "https", url.host == Self.baseURL.host, url.port == nil,
               url.path.hasPrefix("/v1/contents/") else {
             throw WebexError.invalidInput("Invalid Webex attachment address.")
         }
         var request = URLRequest(url: url)
         request.httpMethod = method
-        let (data, http) = try await send(request)
+        return try await authorized(request)
+    }
+
+    private func sharedFile(_ http: HTTPURLResponse) -> SharedFile {
         let name = http.suggestedFilename ?? "Attachment"
         // Foundation reads raw UTF-8 file names as Latin-1.
         let repaired = name.data(using: .isoLatin1).flatMap { String(data: $0, encoding: .utf8) }
         let size = http.value(forHTTPHeaderField: "Content-Length").flatMap(Int.init)
-        return (SharedFile(name: repaired ?? name, size: size, preview: nil, mimeType: http.mimeType), data)
+        return SharedFile(name: repaired ?? name, size: size, preview: nil, mimeType: http.mimeType)
     }
 
     public func attachmentInfo(_ url: URL) async throws -> SharedFile {
-        try await attachment(url, method: "HEAD").0
+        let (data, response) = try await session.data(for: attachment(url, method: "HEAD"))
+        return sharedFile(try checked(response, data: data))
     }
 
+    /// Streams to disk, so large files never sit in memory.
     public func download(_ url: URL) async throws -> Download {
-        let (file, data) = try await attachment(url, method: "GET")
-        return Download(name: file.name, data: data)
+        let (file, response) = try await session.download(for: attachment(url, method: "GET"))
+        do {
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                // The file holds the error reply.
+                _ = try checked(response, data: (try? Data(contentsOf: file)) ?? Data())
+                throw URLError(.badServerResponse)
+            }
+            return Download(name: sharedFile(http).name, file: file)
+        } catch {
+            try? FileManager.default.removeItem(at: file)
+            throw error
+        }
     }
 
     public func editMessage(id: String, roomId: String, text: String) async throws -> Message {

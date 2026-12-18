@@ -34,6 +34,7 @@ extension WebexAPI {
         return info
     }
 
+    /// Pages back to `from`. A future date reads only the newest page.
     public func details(roomId: String, from: Date) async throws -> [String: MessageDetails] {
         let url = try await conversation(roomId).appending(path: "activities")
         var result: [String: MessageDetails] = [:]
@@ -138,6 +139,14 @@ extension WebexAPI {
         ]
         return try await services.send("POST", url.appending(path: "activities"), query: ["personRefresh": "true"],
                                        body: .object(activity.merging(extra) { $1 })).0
+    }
+
+    func typing(_ active: Bool, in roomId: String) async throws {
+        let url = try await services.address(of: "conversation", cluster: roomId.webexCluster).appending(path: "status/typing")
+        try await services.send("POST", url, body: [
+            "conversationId": .string(roomId.webexResourceId),
+            "eventType": .string(active ? "status.start_typing" : "status.stop_typing"),
+        ])
     }
 
     public func image(_ picture: EncryptedImage) async throws -> Data {

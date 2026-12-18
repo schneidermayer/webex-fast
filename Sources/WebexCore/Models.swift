@@ -450,6 +450,8 @@ public enum WebexEvent: Sendable {
     case activity(room: String, message: String? = nil, deleted: String? = nil)
     /// Reactions or files of messages in the space changed.
     case details(room: String)
+    case edited(room: String, message: String)
+    case typing(room: String, person: String, active: Bool)
     case seen(room: String, person: String, date: Date)
     case refresh
     case incomingCall(CallSession)

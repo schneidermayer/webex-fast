@@ -308,6 +308,10 @@ public final class CacheStore: @unchecked Sendable {
         return (messages.filter { !$0.files.isEmpty }, links)
     }
 
+    func message(id: String) -> Message? {
+        rows("SELECT \(Self.messageColumns) FROM messages m WHERE id = ?", bind: { bind($0, 1, id) }, read: readMessage).first
+    }
+
     func containsMessage(_ id: String) -> Bool {
         !rows("SELECT 1 FROM messages WHERE id = ?", bind: { bind($0, 1, id) }) { _ in true }.isEmpty
     }

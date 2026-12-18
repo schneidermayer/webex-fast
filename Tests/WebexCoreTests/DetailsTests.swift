@@ -19,8 +19,8 @@ import Testing
         let seen = #"{"verb":"acknowledge","target":{"id":"r"},"actor":{"entryUUID":"p"},"published":"2026-12-17T08:00:00.000Z"}"#
         guard case .seen("r", let person, _) = try event(seen) else { Issue.record("Expected a receipt"); return }
         #expect(person == .webexPerson("p"))
-        guard case .activity("r", nil, nil) = try event(#"{"id":"e","verb":"post","target":{"id":"r"},"parent":{"type":"edit","id":"m"}}"#)
-        else { Issue.record("Expected a refresh of the room"); return }
+        guard case .edited("r", "m") = try event(#"{"id":"e","verb":"post","target":{"id":"r"},"parent":{"type":"edit","id":"m"}}"#)
+        else { Issue.record("Expected the edited message"); return }
         guard case .refresh = try event(#"{"verb":"add","target":{"id":"r"},"object":{"objectType":"person"}}"#)
         else { Issue.record("Expected a refresh"); return }
     }

@@ -437,7 +437,7 @@ struct WebexAPITests {
 
         let download = try await api.download(url)
         #expect(download.name == "Review.txt")
-        #expect(download.data == Data("Example notes".utf8))
+        #expect(try Data(contentsOf: download.file) == Data("Example notes".utf8))
         let external = try #require(URL(string: "https://example.org/v1/contents/test"))
         await #expect(throws: WebexError.self) { try await api.attachmentInfo(external) }
         await #expect(throws: WebexError.self) { try await api.download(external) }

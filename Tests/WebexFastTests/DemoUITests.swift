@@ -40,10 +40,40 @@ final class DemoUITests {
         try await type("Demo message", into: "Write a message to Elena Novak")
         try await press("Send")
         try await see("Demo message")
-        for down in [true, false] {
-            CGEvent(keyboardEventSource: nil, virtualKey: 0x7E, keyDown: down)?.postToPid(process.processIdentifier)
-        }
+        key(0x7E)
         try await see("Editing message")
+    }
+
+    @Test func tabCompletesMention() async throws {
+        try await type("@Ele", into: "Write a message to Elena Novak")
+        try await see("Elena Novak")
+        key(0x30)
+        try await press("Send")
+        try await see("@Elena Novak")
+    }
+
+    @Test func pastedImageIsAttached() async throws {
+        let board = NSPasteboard.general
+        // Keep the user's clipboard.
+        let saved = (board.pasteboardItems ?? []).map { item -> NSPasteboardItem in
+            let copy = NSPasteboardItem()
+            for type in item.types {
+                if let data = item.data(forType: type) { copy.setData(data, forType: type) }
+            }
+            return copy
+        }
+        defer {
+            board.clearContents()
+            board.writeObjects(saved)
+        }
+        let pixel = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1, pixelsHigh: 1, bitsPerSample: 8,
+                                                  samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                  colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        board.clearContents()
+        board.setData(pixel.representation(using: .png, properties: [:]), forType: .png)
+        _ = try await element("AXTextField", "Write a message to Elena Novak")
+        key(0x09, flags: .maskCommand)
+        try await see("Image.png")
     }
 
     @Test func threadReply() async throws {
@@ -70,6 +100,14 @@ final class DemoUITests {
         try await press("Decline")
         try await press("Calling")
         try await see("Declined")
+    }
+
+    private func key(_ code: CGKeyCode, flags: CGEventFlags = []) {
+        for down in [true, false] {
+            let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)
+            event?.flags = flags
+            event?.postToPid(process.processIdentifier)
+        }
     }
 
     private func see(_ value: String) async throws {
