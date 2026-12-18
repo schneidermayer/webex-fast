@@ -7,12 +7,22 @@ struct SearchPanel: View {
     @State private var query = ""
     @FocusState private var focused: Bool
     @State private var index = 0
+    @State private var listHeight: CGFloat = 390
 
-    private enum Hit {
+    private enum Hit: Identifiable {
         case space(Space)
         case message(Message)
         case meeting(Meeting)
         case email(String)
+
+        var id: String {
+            switch self {
+            case .space(let space): "s" + space.id
+            case .message(let message): "m" + message.id
+            case .meeting(let meeting): "c" + meeting.id
+            case .email(let email): "e" + email
+            }
+        }
     }
 
     private var results: [Hit] {
@@ -62,10 +72,10 @@ struct SearchPanel: View {
                     ScrollViewReader { reader in
                         ScrollView {
                             LazyVStack(spacing: 2) {
-                                ForEach(hits.indices, id: \.self) { i in
-                                    Button { select(hits[i]) } label: {
+                                ForEach(Array(hits.enumerated()), id: \.element.id) { i, hit in
+                                    Button { select(hit) } label: {
                                         HStack(spacing: 10) {
-                                            label(hits[i])
+                                            label(hit)
                                             Spacer(minLength: 0)
                                         }
                                         .padding(9)
@@ -73,10 +83,12 @@ struct SearchPanel: View {
                                         .contentShape(Rectangle())
                                     }.buttonStyle(.plain)
                                 }
-                            }.padding(6)
+                            }
+                            .padding(6)
+                            .onGeometryChange(for: CGFloat.self, of: \.size.height) { listHeight = $0 }
                         }
-                        .frame(height: min(390, CGFloat(hits.count * 55 + 12)))
-                        .onChange(of: index) { _, i in reader.scrollTo(i) }
+                        .frame(height: min(390, listHeight))
+                        .onChange(of: index) { _, i in if hits.indices.contains(i) { reader.scrollTo(hits[i].id) } }
                     }
                 }
             }

@@ -43,8 +43,11 @@ struct WebexFastApp: App {
             MainView(store: store, panels: panels)
                 .environment(panels)
                 .environment(media)
-                .preferredColorScheme(appearance == "System" ? nil : appearance == "Dark" ? .dark : .light)
                 .frame(minWidth: 900, minHeight: 600)
+                // preferredColorScheme(nil) doesn't revert to System, and sheets and menus can ignore it.
+                .onChange(of: appearance, initial: true) {
+                    NSApp.appearance = appearance == "System" ? nil : NSAppearance(named: appearance == "Dark" ? .darkAqua : .aqua)
+                }
                 .task {
                     delegate.keepRunningAfterClose()
                     delegate.store = store
@@ -75,6 +78,14 @@ struct WebexFastApp: App {
                     .keyboardShortcut("f").disabled(store.selectedSpaceId == nil)
                 Button("Back") { Task { await store.stepBack() } }.keyboardShortcut("[").disabled(!store.canGoBack)
                 Button("Forward") { Task { await store.stepForward() } }.keyboardShortcut("]").disabled(!store.canGoForward)
+                Group {
+                    Button("Previous Conversation") { Task { await store.selectSpace(offset: -1) } }
+                        .keyboardShortcut(.upArrow, modifiers: [.command, .option])
+                    Button("Next Conversation") { Task { await store.selectSpace(offset: 1) } }
+                        .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+                    Button("Next Unread Conversation") { Task { await store.selectNextUnread() } }
+                        .keyboardShortcut("u", modifiers: [.command, .shift])
+                }.disabled(store.spaces.isEmpty)
                 Divider()
                 ForEach(NavSection.allCases) { section in
                     Button(section.rawValue) { Task { await store.navigate(section) } }

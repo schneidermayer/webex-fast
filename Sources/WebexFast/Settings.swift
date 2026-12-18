@@ -139,6 +139,8 @@ struct ShortcutsSheet: View {
                 shortcut("Search", "⌘ K")
                 shortcut("Search in space", "⌘ F")
                 shortcut("Back / Forward", "⌘ [   /   ⌘ ]")
+                shortcut("Previous / Next conversation", "⌥ ⌘ ↑   /   ⌥ ⌘ ↓")
+                shortcut("Next unread conversation", "⇧ ⌘ U")
                 shortcut("New message / Space", "⌘ N   /   ⇧ ⌘ N")
                 shortcut("Messaging, Groups, Teams", "⌘ 1 – 3")
                 shortcut("Meetings, Calling, Contacts", "⌘ 4 – 6")
@@ -147,12 +149,13 @@ struct ShortcutsSheet: View {
                 shortcut("Raise hand in demo", "⇧ ⌘ R")
                 shortcut("Leave call", "⇧ ⌘ L")
                 shortcut("Settings", "⌘ ,")
+                shortcut("Keyboard shortcuts", "⌘ /")
             }
             Divider()
             HStack {
                 Link("Webex help", destination: URL(string: "https://help.webex.com")!)
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }
         }
         .padding(24)

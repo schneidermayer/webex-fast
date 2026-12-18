@@ -22,10 +22,11 @@ struct SpacesView: View {
                     } label: {
                         Image(systemName: "line.3.horizontal.decrease")
                             .font(.system(size: 15))
-                            .foregroundStyle(store.filter == .all ? Color.primary : .accentColor)
+                            .foregroundStyle(store.filter == .all ? Color.primary : .webexBlue)
                     }
                     .iconMenu()
                     .help("Filter spaces")
+                    .accessibilityLabel("Filter spaces")
                 }
                 CreateMenu(includeMeetings: false)
             }
@@ -94,7 +95,9 @@ struct SpacesView: View {
     @ViewBuilder private var spaceList: some View {
         let spaces = store.matchingSpaces
         let favorites = spaces.filter { store.favorites.contains($0.id) }
-        if spaces.isEmpty {
+        if store.spaces.isEmpty && store.connectionStatus == .connecting {
+            ProgressView().frame(maxWidth: .infinity).padding()
+        } else if spaces.isEmpty {
             Text("No matching spaces").foregroundStyle(.secondary).padding(10)
         } else if favorites.isEmpty || store.filter != .all {
             ForEach(spaces) { row($0) }
@@ -153,6 +156,7 @@ private struct SpaceRow: View {
         let muted = store.muted.contains(space.id)
         let unread = space.unreadCount > 0
         let favorite = store.favorites.contains(space.id)
+        let selected = store.selectedSpaceId == space.id
         Button {
             Task { await store.selectSpace(space, inTeams: teams) }
         } label: {
@@ -164,17 +168,16 @@ private struct SpaceRow: View {
                 }
                 Spacer(minLength: 2)
                 if muted { Image(systemName: "bell.slash").foregroundStyle(.secondary).font(.caption) }
-                if unread {
-                    Circle().fill(muted ? Color.gray : .accentColor).frame(width: 10, height: 10)
-                        .accessibilityLabel("\(space.unreadCount) unread")
-                }
+                if unread { Circle().fill(muted ? Color.gray : .webexBlue).frame(width: 10, height: 10) }
             }
             .padding(.horizontal, 12)
             .frame(height: 48)
-            .background(.primary.opacity(store.selectedSpaceId == space.id ? 0.11 : 0), in: Capsule())
+            .background(.primary.opacity(selected ? 0.11 : 0), in: Capsule())
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityValue(unread ? "\(space.unreadCount) unread" : "")
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .contextMenu {
             Button(favorite ? "Remove from Favorites" : "Add to Favorites") { store.favorite(space.id) }
             Button(unread ? "Mark as Read" : "Mark as Unread") { store.markRead(space.id, unread: !unread) }
