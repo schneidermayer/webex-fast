@@ -333,7 +333,7 @@ struct WebexCoreTests {
         let store = try await demoStore()
         let id = try #require(store.selectedSpaceId)
         var alerts = [String]()
-        store.onUnread = { alerts.append($0.id) }
+        store.onUnread = { space, _ in alerts.append(space.id) }
         let count = store.unreadCount
         func incoming(_ n: Int) async {
             let post = Message(id: "post-\(n)", roomId: id, personId: "other", personName: "Elena",
@@ -363,6 +363,54 @@ struct WebexCoreTests {
         store.isCallMinimized = true
         await incoming(5)
         #expect(alerts == [id, id])
+    }
+
+    @MainActor
+    @Test func refreshesNotifyOnlyForNewMessagesFromOthers() async throws {
+        let demo = DemoBackend()
+        let store = try AppStore(backend: demo)
+        await store.syncAll()
+        let id = "grp-design"
+        var alerts = [String]()
+        store.onUnread = { space, message in alerts.append("\(space.title): \(message.quoteText)") }
+        func unread() -> Int? { store.spaces.first { $0.id == id }?.unreadCount }
+        let count = unread()
+        _ = await demo.sendMessage(to: .space(id), text: "From my phone", parentId: nil)
+        await store.handle(.refresh)
+        #expect(alerts.isEmpty)
+        #expect(unread() == count)
+        #expect(store.spaces.first?.id == id)
+        // Nobody listens to events, so only refreshes see these.
+        await demo.injectIncomingMessage(roomId: id, text: "Missed while away")
+        await store.handle(.refresh)
+        await store.handle(.refresh)
+        #expect(alerts == ["Design studio: Missed while away"])
+        #expect(unread() == (count ?? 0) + 1)
+        store.mute(id)
+        await demo.injectIncomingMessage(roomId: id, text: "Muted")
+        await demo.injectIncomingMessage(roomId: id, text: "<@personId:u-hannes|Hannes> please check")
+        await store.handle(.refresh)
+        #expect(alerts.last == "Design studio: @Hannes please check")
+        await demo.injectIncomingMessage(roomId: id, text: "Muted again")
+        await store.handle(.refresh)
+        #expect(alerts.count == 2)
+    }
+
+    @MainActor
+    @Test func messagesInTheOpenSpaceStayUnreadWhileAnotherAppIsFrontmost() async throws {
+        let store = try await demoStore()
+        let id = try #require(store.selectedSpaceId)
+        var alerts = [String]()
+        store.onUnread = { _, message in alerts.append(message.text) }
+        store.isFrontmost = false
+        await store.handle(.messageReceived(Message(id: "away", roomId: id, personId: "u-elena", personName: "Elena",
+                                                    personEmail: "elena@inndevs.com", text: "Still there?")))
+        #expect(alerts == ["Still there?"])
+        #expect(store.selectedSpace?.unreadCount == 1)
+        store.isFrontmost = true
+        #expect(store.selectedSpace?.unreadCount == 0)
+        #expect(await store.send("Yes", to: "dm-lukas"))
+        #expect(store.spaces.first?.id == "dm-lukas")
     }
 
     @Test func quickJoinAppearsTenMinutesBeforeAndExpiresAtTheEnd() {

@@ -25,12 +25,12 @@ final class CallRinger {
     func alert() {
         guard let call, attention == nil else { return }
         attention = NSApp.requestUserAttention(.criticalRequest)
-        guard AppDelegate.bundled, UserDefaults.standard.bool(forKey: "notifications") else { return }
+        guard AppDelegate.notifies else { return }
         let content = UNMutableNotificationContent()
         content.title = call.ringingText
-        content.body = "Click to answer in webex-fast"
+        content.categoryIdentifier = "call"
         let request = UNNotificationRequest(identifier: Self.notification, content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
+        UNUserNotificationCenter.current().add(request)
     }
 
     private func stop() {

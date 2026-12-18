@@ -428,7 +428,9 @@ struct NativeCallTests {
 
     @Test func incomingCallsRingOnceAndStopWhenAnsweredElsewhere() async throws {
         var rings: [String?] = []
+        var missed: [String] = []
         store.onRing = { rings.append($0?.title) }
+        store.onMissedCall = { missed.append($0.title) }
         let updates = await ring()
         defer { updates.cancel() }
         #expect(store.incomingCall?.title == "Elena")
@@ -447,6 +449,7 @@ struct NativeCallTests {
         await until("rings for the next call") { store.incomingCall != nil }
         await setPeer("LEFT")
         await until("is missed") { store.recentCalls.first?.direction == .missed }
+        #expect(missed == ["Elena"])
     }
 
     @Test func answeringAndDeclining() async throws {

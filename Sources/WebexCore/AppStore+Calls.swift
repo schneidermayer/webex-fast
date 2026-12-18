@@ -94,6 +94,7 @@ extension AppStore {
         recentCalls.removeAll { $0.id == recent.id }
         recentCalls.insert(recent, at: 0)
         cache.record(recent)
+        if outcome == .missed { onMissedCall?(call) }
     }
 
     public func clearCallHistory() {

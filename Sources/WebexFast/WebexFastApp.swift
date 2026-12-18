@@ -50,6 +50,7 @@ struct WebexFastApp: App {
                     delegate.store = store
                     store.onUnread = delegate.notify
                     store.onRead = delegate.dismiss
+                    store.onMissedCall = delegate.notifyMissed
                     store.sendsReceipts = UserDefaults.standard.bool(forKey: "readReceipts")
                     store.onRing = delegate.ringer.ring
                     let demo = CommandLine.arguments.contains("--demo")

@@ -153,17 +153,23 @@ extension AppStore {
             let person = quote.personId == me.id ? me : people[quote.personId]
             body = quote.quoting(as: person?.displayName ?? quote.personName) + "\n\n" + body
         }
-        guard let sent = await perform({
-            try await $0.sendMessage(to: .space(roomId), text: body, parentId: parent, file: file)
-        }) else { return }
+        guard await send(body, to: roomId, parentId: parent, file: file) else { return }
         if selectedSpaceId == roomId { history = nil }
-        appendMessage(sent)
         if (drafts[roomId] ?? "") == text && replies[roomId] == reply {
             replies[roomId] = nil
             updateDraft("", for: roomId)
         }
         if file != nil && attachments[roomId] == file { attachments[roomId] = nil }
         if let quote, quotedMessage == quote { quotedMessage = nil }
+    }
+
+    @discardableResult
+    public func send(_ text: String, to roomId: String, parentId: String? = nil, file: URL? = nil) async -> Bool {
+        guard let sent = await perform({
+            try await $0.sendMessage(to: .space(roomId), text: text, parentId: parentId, file: file)
+        }) else { return false }
+        appendMessage(sent)
+        return true
     }
 
     @discardableResult
@@ -235,7 +241,7 @@ extension AppStore {
         cache.saveMessages([message])
 
         guard var space = spaces.first(where: { $0.id == roomId }) else { return }
-        if message.personId != me.id { received(in: &space) }
+        if message.personId != me.id { received(message, in: &space) }
         space.lastActivity = max(space.lastActivity, message.created)
         upsertSpace(space)
     }

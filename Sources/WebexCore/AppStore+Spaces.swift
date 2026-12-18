@@ -74,9 +74,12 @@ extension AppStore {
         if isMuted { onRead?(roomId) }
     }
 
-    func apply(_ rooms: [Space]) {
+    /// Returns the rooms with new activity to catch up on, with their latest activity date.
+    @discardableResult
+    func apply(_ rooms: [Space]) -> [String: Date] {
         let previous = Dictionary(spaces.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var seen = Set<String>()
+        var active: [String: Date] = [:]
         let refreshed = rooms.compactMap { room -> Space? in
             guard seen.insert(room.id).inserted else { return nil }
             guard let old = previous[room.id] else { return room }
@@ -86,11 +89,17 @@ extension AppStore {
             space.unreadCount = old.unreadCount
             if room.lastActivity.isAfter(old.lastActivity) {
                 loaded.remove(room.id)
-                received(in: &space)
+                // At launch, count without loading every room; later, let the latest message decide.
+                if connectionStatus == .connecting {
+                    if !isReading(room.id) { space.unreadCount += 1 }
+                } else {
+                    space.lastActivity = old.lastActivity
+                    active[room.id] = room.lastActivity
+                }
             }
             return space
         }
-        guard spaces != refreshed else { return }
+        guard spaces != refreshed else { return active }
         for id in previous.keys where !seen.contains(id) {
             loaded.remove(id)
             loadedMembers.remove(id)
@@ -109,17 +118,27 @@ extension AppStore {
                 if isReading(space.id) { markRead(space.id) }
             }
         }
+        return active
     }
 
     func isReading(_ id: String) -> Bool {
         let chat = section == .messaging || section == .teams && selectedSpace?.kind == .channel
-        return viewingMessages && chat && selectedSpaceId == id && (activeCall == nil || isCallMinimized)
+        return isFrontmost && viewingMessages && chat && selectedSpaceId == id && (activeCall == nil || isCallMinimized)
     }
 
-    func received(in space: inout Space) {
+    func received(_ message: Message, in space: inout Space) {
         guard !isReading(space.id) else { return }
         space.unreadCount += 1
-        if connectionStatus != .connecting && !muted.contains(space.id) { onUnread?(space) }
+        guard connectionStatus != .connecting, !muted.contains(space.id) || message.mentions(me) else { return }
+        onUnread?(space, message)
+    }
+
+    /// Loads a room with new activity and counts its latest message if someone else sent it since.
+    func catchUp(_ id: String, until activity: Date = .distantPast) async {
+        guard let latest = await loadMessages(for: id), var space = spaces.first(where: { $0.id == id }) else { return }
+        if latest.created.isAfter(space.lastActivity) && latest.personId != me.id { received(latest, in: &space) }
+        space.lastActivity = max(space.lastActivity, latest.created, activity)
+        upsertSpace(space)
     }
 
     public func markRead(_ id: String, unread: Bool = false) {

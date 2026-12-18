@@ -9,7 +9,7 @@ struct AccountSheet: View {
     @AppStorage("appearance") private var appearance = "System"
     @AppStorage("compactSidebar") private var compact = false
     @AppStorage("demoDevices") private var demoDevices = false
-    @AppStorage("notifications") private var notifications = false
+    @AppStorage("notifications") private var notifications = true
     @AppStorage("readReceipts") private var receipts = false
     @State private var requesting = false
     @State private var token = ""
@@ -45,8 +45,14 @@ struct AccountSheet: View {
             }.pickerStyle(.segmented)
             Toggle("Compact navigation", isOn: $compact)
             if AppDelegate.bundled {
-                Toggle("Message notifications", isOn: Binding(get: { notifications }, set: { setNotifications($0) }))
+                Toggle("Notifications", isOn: Binding(get: { notifications }, set: { setNotifications($0) }))
                     .disabled(requesting)
+                    .task {
+                        // Follow permission changes in System Settings.
+                        if await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .denied {
+                            notifications = false
+                        }
+                    }
             }
             Toggle("Let others see when I’ve read messages", isOn: $receipts)
                 .onChange(of: receipts) {

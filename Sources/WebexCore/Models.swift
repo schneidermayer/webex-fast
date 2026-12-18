@@ -144,6 +144,8 @@ public struct Message: Identifiable, Hashable, Sendable {
     public var files: [URL]
     public let created: Date
     public var updated: Date?
+    /// Person IDs and groups (`all`) the API reports as mentioned. The cache doesn’t keep them.
+    @Uncompared public var mentioned: [String] = []
 
     public var displayText: String {
         guard text.contains("<@") else { return text }
@@ -154,6 +156,13 @@ public struct Message: Identifiable, Hashable, Sendable {
     public var quoteText: String {
         if !text.isEmpty { return displayText }
         return files.count > 1 ? "\(files.count) files" : "File"
+    }
+
+    /// Whether the message mentions this person or everyone; the demo only has the text markup.
+    public func mentions(_ person: Person) -> Bool {
+        let id = person.id.webexResourceId
+        return mentioned.contains { $0 == "all" || $0.webexResourceId == id }
+            || text.contains("<@all>") || text.contains("<@personId:\(person.id)")
     }
 
     /// Whether to reuse the previous message’s avatar and sender name.
@@ -177,7 +186,8 @@ public struct Message: Identifiable, Hashable, Sendable {
         text: String,
         files: [URL] = [],
         created: Date = .now,
-        updated: Date? = nil
+        updated: Date? = nil,
+        mentioned: [String] = []
     ) {
         self.id = id
         self.roomId = roomId
@@ -189,7 +199,17 @@ public struct Message: Identifiable, Hashable, Sendable {
         self.files = files
         self.created = created
         self.updated = updated
+        self.mentioned = mentioned
     }
+}
+
+/// Leaves a property out of equality, so cached and fetched values still match.
+@propertyWrapper
+public struct Uncompared<Value: Sendable>: Hashable, Sendable {
+    public var wrappedValue: Value
+    public init(wrappedValue: Value) { self.wrappedValue = wrappedValue }
+    public static func == (_: Self, _: Self) -> Bool { true }
+    public func hash(into _: inout Hasher) {}
 }
 
 public struct MessageThread: Identifiable {

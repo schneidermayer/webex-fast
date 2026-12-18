@@ -78,7 +78,7 @@ private final class Fixture: URLProtocol {
         case ("POST", "/v1/memberships"):
             json = member
         case ("GET", "/v1/messages/new"):
-            json = #"{"id":"new","roomId":"r2","personId":"p2","text":"Incoming","created":"2026-12-14T18:15:00Z"}"#
+            json = #"{"id":"new","roomId":"r2","personId":"p2","text":"Incoming","created":"2026-12-14T18:15:00Z","mentionedPeople":["p1"]}"#
         case ("GET", "/v1/messages"):
             let room = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "roomId" }
             json = """
@@ -298,9 +298,13 @@ struct WebexAPITests {
         let store = try AppStore(backend: api)
         await store.syncAll()
         let original = try #require(store.spaces.first { $0.id == "r2" })
+        var mentions: [String] = []
+        store.onUnread = { _, message in mentions.append(message.text) }
+        store.mute(original.id)
         let activity = WebexEvent.activity(room: original.id, message: "new")
         await store.handle(activity)
         await store.handle(activity)
+        #expect(mentions == ["Incoming"])
         store.search("Incoming")
         let incoming = try #require(store.searchResults.first)
         #expect(incoming.id == "new")

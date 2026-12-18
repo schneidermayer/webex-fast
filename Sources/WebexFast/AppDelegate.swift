@@ -5,7 +5,9 @@ import WebexCore
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     static let bundled = Bundle.main.bundlePath.hasSuffix(".app")
-    weak var store: AppStore?
+    static var notifies: Bool { bundled && UserDefaults.standard.bool(forKey: "notifications") }
+    /// The app may launch in the background and never become active.
+    weak var store: AppStore? { didSet { store?.isFrontmost = NSApp.isActive } }
     let ringer = CallRinger()
     private var notificationRoom: String?
     private var closing: HideOnClose?
@@ -16,8 +18,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AttachmentView.removePreviews()
+        UserDefaults.standard.register(defaults: ["notifications": true])
         if Self.bundled {
-            UNUserNotificationCenter.current().delegate = self
+            let center = UNUserNotificationCenter.current()
+            center.delegate = self
+            center.setNotificationCategories([
+                UNNotificationCategory(identifier: "message", actions: [
+                    UNTextInputNotificationAction(identifier: "reply", title: "Reply"),
+                    UNNotificationAction(identifier: "read", title: "Mark as Read"),
+                ], intentIdentifiers: []),
+                UNNotificationCategory(identifier: "call", actions: [
+                    UNNotificationAction(identifier: "answer", title: "Answer", options: .foreground),
+                    UNNotificationAction(identifier: "decline", title: "Decline", options: .destructive),
+                ], intentIdentifiers: []),
+            ])
+            if Self.notifies { Task { _ = try? await center.requestAuthorization(options: [.alert, .sound]) } }
         } else {
             NSApp.setActivationPolicy(.regular)
             if let icon = Bundle.module.url(forResource: "AppIcon", withExtension: "icns") {
@@ -33,7 +48,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         closing = HideOnClose(window)
     }
 
-    func applicationDidResignActive(_ notification: Notification) { ringer.alert() }
+    func applicationDidBecomeActive(_ notification: Notification) { store?.isFrontmost = true }
+
+    func applicationDidResignActive(_ notification: Notification) {
+        store?.isFrontmost = false
+        ringer.alert()
+    }
 
     func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
         guard let store, store.needsToLeaveCall else { return .terminateNow }
@@ -49,18 +69,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         return .terminateLater
     }
 
-    func notify(_ space: Space) {
-        guard Self.bundled, UserDefaults.standard.bool(forKey: "notifications") else { return }
+    func notify(_ space: Space, _ message: Message) {
+        guard Self.notifies, let store, store.activeCall?.isScreenSharing != true else { return }
         let content = UNMutableNotificationContent()
-        content.title = space.title
-        content.body = space.unreadCount == 1 ? "New message" : "\(space.unreadCount) unread messages"
-        content.sound = .default
-        let request = UNNotificationRequest(identifier: space.id, content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
+        content.title = store.title(of: space)
+        let mention = message.mentions(store.me)
+        if space.kind != .direct || mention {
+            let name = store.author(of: message).displayName
+            content.subtitle = mention ? "\(name) mentioned you" : name
+        }
+        content.body = message.quoteText
+        content.categoryIdentifier = "message"
+        content.sound = store.activeCall == nil ? .default : nil
+        // One notification per space, so it disappears once the space is read.
+        post(content, id: space.id)
+    }
+
+    func notifyMissed(_ call: CallSession) {
+        guard Self.notifies else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "Missed call"
+        content.body = call.caller.map { $0 == call.title ? $0 : "\($0) in \(call.title)" } ?? call.title
+        post(content, id: call.spaceId ?? call.id)
+    }
+
+    private func post(_ content: UNNotificationContent, id: String) {
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
     }
 
     func dismiss(_ room: String) {
-        guard Self.bundled, UserDefaults.standard.bool(forKey: "notifications") else { return }
+        guard Self.bundled else { return }
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [room])
     }
 
@@ -72,10 +110,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                              didReceive response: UNNotificationResponse) async {
         let room = response.notification.request.identifier
+        let action = response.actionIdentifier
+        let reply = (response as? UNTextInputNotificationResponse)?.userText.trimmed
         await MainActor.run {
-            if room == CallRinger.notification { return showWindow() }
-            notificationRoom = room
-            openNotification()
+            switch action {
+            case "reply":
+                guard let store, let reply, !reply.isEmpty else { return }
+                store.markRead(room)
+                Task { await store.send(reply, to: room) }
+            case "read": store?.markRead(room)
+            case "answer":
+                store?.acceptIncomingCall(video: false)
+                showWindow()
+            case "decline": store?.declineIncomingCall()
+            default:
+                if room == CallRinger.notification { return showWindow() }
+                notificationRoom = room
+                openNotification()
+            }
         }
     }
 

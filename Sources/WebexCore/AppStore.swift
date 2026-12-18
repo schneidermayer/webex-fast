@@ -82,8 +82,18 @@ public final class AppStore {
     public private(set) var connectionStatus = ConnectionStatus.connecting
     public var errorBanner: String?
     public var viewingMessages = true
-    @ObservationIgnored public var onUnread: ((Space) -> Void)?
+    /// macOS keeps a visible window’s scene active while another app is frontmost.
+    @ObservationIgnored public var isFrontmost = true {
+        didSet {
+            guard isFrontmost, let id = selectedSpaceId, isReading(id) else { return }
+            markRead(id)
+            Task { await sendReceipt() }
+        }
+    }
+    /// Receives a space with a new unread message from someone else, which mentions me if the space is muted.
+    @ObservationIgnored public var onUnread: ((Space, Message) -> Void)?
     @ObservationIgnored public var onRead: ((String) -> Void)?
+    @ObservationIgnored public var onMissedCall: ((CallSession) -> Void)?
     /// Receives the ringing call, then `nil` when ringing stops.
     @ObservationIgnored public var onRing: ((CallSession?) -> Void)?
 
@@ -306,9 +316,10 @@ public final class AppStore {
         else if let profile = await perform({ try await $0.me() }) { me = profile }
         if mode == .demo && presenceMode == .away { me.status = .away }
         if let rooms = await rooms, session === cache {
-            apply(rooms)
+            let active = apply(rooms)
             if connectionStatus != .polling { connectionStatus = mode == .demo ? .demo : .connected }
-            if let id = selectedSpaceId { await loadMessages(for: id) }
+            for (id, date) in active { await catchUp(id, until: date) }
+            if let id = selectedSpaceId, active[id] == nil { await loadMessages(for: id) }
         }
         if let groups = await groups, session === cache, groups != teams {
             teams = groups
@@ -341,11 +352,7 @@ public final class AppStore {
                 }
                 return
             }
-            guard let latest = await loadMessages(for: id),
-                  var current = spaces.first(where: { $0.id == id }), latest.created.isAfter(current.lastActivity) else { return }
-            if latest.personId != me.id { received(in: &current) }
-            current.lastActivity = latest.created
-            upsertSpace(current)
+            await catchUp(id)
         case .details(let room):
             if let id = selectedSpaceId, id.webexResourceId == room || id == room { refreshDetails() }
         case .seen(let room, let person, let date):
@@ -363,7 +370,7 @@ public final class AppStore {
                 return
             }
             guard let rooms = await perform({ try await $0.listSpaces() }) else { return }
-            apply(rooms)
+            for (id, date) in apply(rooms) { await catchUp(id, until: date) }
             if let id = selectedSpaceId, !loaded.contains(id) { await loadMessages(for: id) }
         case .incomingCall(let call):
             if canStartCall { incomingCall = call }

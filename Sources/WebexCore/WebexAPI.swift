@@ -445,6 +445,8 @@ private struct MessageDTO: Decodable {
     let files: [URL]?
     let created: String?
     let updated: String?
+    let mentionedPeople: [String]?
+    let mentionedGroups: [String]?
 
     var model: Message {
         let email = personEmail ?? ""
@@ -459,7 +461,8 @@ private struct MessageDTO: Decodable {
             text: markdown ?? text ?? "",
             files: files ?? [],
             created: WebexDate.parse(created) ?? .now,
-            updated: WebexDate.parse(updated)
+            updated: WebexDate.parse(updated),
+            mentioned: (mentionedPeople ?? []) + (mentionedGroups ?? [])
         )
     }
 }
