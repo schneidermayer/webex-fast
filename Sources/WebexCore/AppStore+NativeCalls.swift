@@ -43,6 +43,8 @@ extension AppStore {
         guard var call = activeCall, call.id == id, let ended = native else { return }
         native = nil
         leave(ended, declining: false)
+        call.isScreenSharing = false
+        call.isHandRaised = false
         if let page {
             call.transport = .web(page)
             call.phase = .connected
@@ -59,7 +61,6 @@ extension AppStore {
             record(call, as: ended.isUnanswered ? .missed : nil)
         }
         call.phase = phase
-        call.isScreenSharing = false
         activeCall = call
         ringWaitingCalls()
         guard case .ended = phase else { return }
@@ -76,6 +77,8 @@ extension AppStore {
         call.transport = .web(page)
         call.phase = .connected
         call.notice = nil
+        call.isScreenSharing = false
+        call.isHandRaised = false
         activeCall = call
     }
 

@@ -44,7 +44,7 @@ let callPage = """
         return stream.getTracks()[0];
       };
       const id = await find(kind);
-      const track = await get(id);
+      const track = await (id ? get(id).catch(() => get()) : get());
       if (id || !chosen[kind] || track.label === chosen[kind]) return track;
       // Labels appear only after the first grant.
       const late = await find(kind);

@@ -245,7 +245,7 @@ private struct MessageRow: View {
                     .foregroundStyle(.secondary)
                 }
                 if !message.text.isEmpty {
-                    MessageText(text: message.displayText, mentions: message.mentions)
+                    MessageText(text: message.displayText, mentions: message.mentionNames)
                         .font(.system(size: 14))
                         .lineSpacing(3)
                         .textSelection(.enabled)
@@ -263,7 +263,7 @@ private struct MessageRow: View {
         .padding(.bottom, 3)
         .contentShape(Rectangle())
         .background(store.revealMessageId == message.id ? Color.accentColor.opacity(0.23)
-                        : store.mentionsMe(message) ? .orange.opacity(hovered ? 0.18 : 0.11)
+                        : message.mentions(store.me) ? .orange.opacity(hovered ? 0.18 : 0.11)
                         : .primary.opacity(hovered ? 0.06 : 0),
                     in: RoundedRectangle(cornerRadius: 9))
         .overlay(alignment: .topTrailing) {

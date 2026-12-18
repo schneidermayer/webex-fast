@@ -1,4 +1,3 @@
-import AuthenticationServices
 import SwiftUI
 import UserNotifications
 import WebexCore
@@ -103,7 +102,7 @@ struct AccountSheet: View {
             let login = try await WebexLogin.begin()
             let callback = try await LoginBrowser.authenticate(using: login.authorizationURL)
             if try await store.signIn(login, code: login.code(from: callback)) { dismiss() }
-        } catch ASWebAuthenticationSessionError.canceledLogin {
+        } catch is CancellationError {
             return
         } catch {
             store.errorBanner = error.localizedDescription
@@ -142,11 +141,12 @@ struct ShortcutsSheet: View {
                 shortcut("Previous / Next conversation", "⌥ ⌘ ↑   /   ⌥ ⌘ ↓")
                 shortcut("Next unread conversation", "⇧ ⌘ U")
                 shortcut("New message / Space", "⌘ N   /   ⇧ ⌘ N")
+                shortcut("Edit last message", "↑ in empty composer")
                 shortcut("Messaging, Groups, Teams", "⌘ 1 – 3")
                 shortcut("Meetings, Calling, Contacts", "⌘ 4 – 6")
                 shortcut("Refresh", "⌘ R")
-                shortcut("Mute / Video", "⇧ ⌘ M   /   ⇧ ⌘ V")
-                shortcut("Raise hand in demo", "⇧ ⌘ R")
+                shortcut("Mute / Video / Share", "⇧ ⌘ M   /   ⇧ ⌘ V   /   ⇧ ⌘ S")
+                shortcut("Raise hand in group call", "⇧ ⌘ R")
                 shortcut("Leave call", "⇧ ⌘ L")
                 shortcut("Settings", "⌘ ,")
                 shortcut("Keyboard shortcuts", "⌘ /")

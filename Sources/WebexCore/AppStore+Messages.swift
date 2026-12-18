@@ -178,7 +178,7 @@ extension AppStore {
         let session = cache
         sending.insert(roomId)
         defer { if session === cache { sending.remove(roomId) } }
-        let markup = text.trimmed.mentioning(space.members)
+        let markup = text.trimmed.mentioning(space.members, keeping: editingMessage?.text)
 
         if let editing = editingMessage {
             if await editMessage(editing, newText: markup), editingMessage == editing, text == editText {
@@ -311,14 +311,14 @@ extension AppStore {
 }
 
 extension AppStore {
-    /// Remembers where unread messages begin before the space is marked read.
-    func noteUnread(in space: Space) {
-        guard space.unreadCount > 0 else {
+    /// Remembers where the last `count` messages from others begin, but not before what I read elsewhere.
+    func noteUnread(_ count: Int) {
+        let others = currentMessages.filter { $0.personId != me.id }.suffix(count)
+        guard count > 0, others.count == count, let first = others.first, let id = selectedSpaceId else {
             unreadSince = nil
             return
         }
-        let others = currentMessages.filter { $0.personId != me.id }
-        unreadSince = seen[space.id]?[me.id] ?? others.suffix(space.unreadCount).first?.created.addingTimeInterval(-0.01)
+        unreadSince = max(seen[id]?[me.id] ?? .distantPast, first.created.addingTimeInterval(-0.01))
     }
 
     /// The first message from others after `unreadSince`.
@@ -326,18 +326,11 @@ extension AppStore {
         guard let since = unreadSince else { return nil }
         return messages.first { $0.personId != me.id && $0.created.isAfter(since) }?.id
     }
-
-    public func mentionsMe(_ message: Message) -> Bool {
-        let text = message.text
-        guard message.personId != me.id, text.contains("<@") else { return false }
-        return text.contains("<@all>") || text.contains("<@personId:\(me.id)") || text.contains("<@personId:\(me.id.webexResourceId)")
-            || !me.email.isEmpty && text.contains("<@personEmail:\(me.email)")
-    }
 }
 
 public extension Message {
     /// The `@Name`s that `displayText` shows for mentions.
-    var mentions: [String] {
+    var mentionNames: [String] {
         guard text.contains("<@") else { return [] }
         var names = text.matches(of: /<@(?:personId|personEmail):[^|>]+(?:\|([^>]+))?>/).map { "@\($0.1 ?? "person")" }
         if text.contains("<@all>") { names.append("@all") }
@@ -347,11 +340,15 @@ public extension Message {
 
 extension String {
     /// Turns `@Name` of these people, and `@all`, into Webex mention markup.
-    func mentioning(_ people: [Person]) -> String {
+    /// Mentions of the `original` text keep their markup, also for people who left.
+    func mentioning(_ people: [Person], keeping original: String? = nil) -> String {
         guard contains("@") else { return self }
         var markup = ["all": "<@all>", "All": "<@all>"]
         for person in people where !person.displayName.isEmpty {
             markup[person.displayName] = "<@personId:\(person.id)|\(person.displayName)>"
+        }
+        for tag in original?.matches(of: /<@(?:personId|personEmail):[^|>]+\|([^>]+)>/) ?? [] {
+            markup[String(tag.1)] = String(tag.0)
         }
         // Longer names first, so `@Anna Maria` wins over `@Anna`.
         let names = markup.keys.sorted { $0.count > $1.count }.map(NSRegularExpression.escapedPattern(for:))

@@ -18,8 +18,10 @@ struct ChatTests {
         let message = Message(id: "m", roomId: "r", personId: "p", personName: "", personEmail: "",
                               text: "<@personId:u-elena|Elena Novak> and <@all>")
         #expect(message.displayText == "@Elena Novak and @all")
-        #expect(message.mentions == ["@Elena Novak", "@all"])
+        #expect(message.mentionNames == ["@Elena Novak", "@all"])
         #expect(message.displayText.mentioning(people) == "<@personId:u-elena|Elena Novak> and <@all>")
+        // Editing keeps mentions whose label no member matches.
+        #expect("Hi @Anna S".mentioning(people, keeping: "Hi <@personEmail:a@b.c|Anna S>") == "Hi <@personEmail:a@b.c|Anna S>")
     }
 
     @Test func typingEventsNameTheRoomAndPerson() throws {
@@ -42,7 +44,7 @@ struct ChatTests {
         await store.submitComposer()
         let sent = try #require(store.currentMessages.last)
         #expect(sent.text == "<@personId:u-elena|Elena Novak> can you join? <@all>")
-        #expect(!store.mentionsMe(sent))
+        #expect(!sent.mentions(store.me))
 
         #expect(store.editLastOwnMessage())
         #expect(store.editText == "@Elena Novak can you join? @all")
@@ -52,7 +54,7 @@ struct ChatTests {
 
         let incoming = Message(id: "x", roomId: space.id, personId: "u-elena", personName: "", personEmail: "",
                                text: "Thanks <@personId:\(store.me.id)|Hannes>")
-        #expect(store.mentionsMe(incoming))
+        #expect(incoming.mentions(store.me))
     }
 
     @Test func filesGoOneMessageEachWithTextOnTheFirst() async throws {

@@ -14,6 +14,8 @@ Native Webex client for macOS 14+. Chat in threads, share files, make calls and 
 
 Use `⌘K` to switch spaces or search meetings and cached messages, `⌘F` to search a space and `⌘/` for more shortcuts. Closing the window keeps calls and messages active. Quit with `⌘Q`.
 
+Reply, mark as read, answer or decline from notifications. In a call, the **Call** menu switches microphone, speaker and camera and opens macOS Video Effects and Microphone Mode. While you share, a floating bar stays on top but out of the shared picture.
+
 Click your avatar to set availability. **Available now** resumes automatic updates based on Mac activity. **Keep green** continues while idle. **Away** pauses updates from this Mac. Webex can take about ten minutes to show you as away.
 
 ## Performance

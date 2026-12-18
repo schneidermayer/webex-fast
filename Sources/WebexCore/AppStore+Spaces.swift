@@ -133,11 +133,21 @@ extension AppStore {
         onUnread?(space, message)
     }
 
+    /// Catches up on rooms with new activity in parallel.
+    func catchUp(_ active: [String: Date]) async {
+        await withDiscardingTaskGroup { group in
+            for (id, date) in active { group.addTask { await self.catchUp(id, until: date) } }
+        }
+    }
+
     /// Loads a room with new activity and counts its latest message if someone else sent it since.
     func catchUp(_ id: String, until activity: Date = .distantPast) async {
-        guard let latest = await loadMessages(for: id), var space = spaces.first(where: { $0.id == id }) else { return }
-        if latest.created.isAfter(space.lastActivity) && latest.personId != me.id { received(latest, in: &space) }
-        space.lastActivity = max(space.lastActivity, latest.created, activity)
+        let session = cache
+        let latest = await loadMessages(for: id)
+        guard session === cache, var space = spaces.first(where: { $0.id == id }) else { return }
+        if let latest, latest.created.isAfter(space.lastActivity) && latest.personId != me.id { received(latest, in: &space) }
+        // A room that is already loading still moves to its place in the list.
+        space.lastActivity = max(space.lastActivity, latest?.created ?? .distantPast, activity)
         upsertSpace(space)
     }
 
@@ -185,14 +195,19 @@ extension AppStore {
         if selectedSpaceId != room.id { openRoom(room.id) }
         if !tab.includes(room) { tab = .all }
         if filter != .all && !matchingSpaces.contains(where: { $0.id == room.id }) { filter = .all }
-        noteUnread(in: room)
+        let unread = room.unreadCount
+        noteUnread(unread)
         markRead(room.id)
         refreshDetails()
-        if !loaded.contains(room.id) { await loadMessages(for: room.id) } else { await sendReceipt() }
+        guard !loaded.contains(room.id) else { return await sendReceipt() }
+        await loadMessages(for: room.id)
+        // The cache may lack the newest messages until they load.
+        if selectedSpaceId == room.id { noteUnread(unread) }
     }
 
     func openRoom(_ id: String?) {
         selectedSpaceId = id
+        unreadSince = nil
         beginEditing(nil)
         quotedMessage = nil
         revealMessageId = nil

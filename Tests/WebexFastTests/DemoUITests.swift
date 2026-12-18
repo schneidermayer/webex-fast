@@ -111,7 +111,6 @@ final class DemoUITests {
         try await press("Simulate Incoming Video Call", role: "AXMenuItem")
         try await press("Answer with audio")
         try await press("Start video")
-        _ = try await element("AXButton", "Effects")
         _ = try await element("AXButton", "Share screen")
         try await press("Back to chat")
         try await press("Stop video")

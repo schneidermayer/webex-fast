@@ -325,7 +325,7 @@ public final class AppStore {
         if let rooms = await rooms, session === cache {
             let active = apply(rooms)
             if connectionStatus != .polling { connectionStatus = mode == .demo ? .demo : .connected }
-            for (id, date) in active { await catchUp(id, until: date) }
+            await catchUp(active)
             if let id = selectedSpaceId, active[id] == nil { await loadMessages(for: id) }
         }
         if let groups = await groups, session === cache, groups != teams {
@@ -383,7 +383,7 @@ public final class AppStore {
                 return
             }
             guard let rooms = await perform({ try await $0.listSpaces() }) else { return }
-            for (id, date) in apply(rooms) { await catchUp(id, until: date) }
+            await catchUp(apply(rooms))
             if let id = selectedSpaceId, !loaded.contains(id) { await loadMessages(for: id) }
         case .incomingCall(let call):
             if canStartCall { incomingCall = call }

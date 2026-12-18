@@ -704,6 +704,18 @@ struct NativeCallTests {
         await until("leaves") { request("/participant/me/leave") }
     }
 
+    @Test func theMeetingPageEndsTheShare() async throws {
+        let page = try #require(URL(string: "https://example.webex.com/m/1"))
+        let updates = try start(.meeting(address: "1@example.webex.com", page: page))
+        defer { updates.cancel() }
+        try await connect()
+        store.toggleScreenShare()
+        await until("shares") { store.activeCall?.isScreenSharing == true }
+        store.useMeetingPage()
+        #expect(store.activeCall?.webLink == page)
+        #expect(store.activeCall?.isScreenSharing == false)
+    }
+
     @Test func answeringACallThatIsOverDoesNotStartANewOne() async throws {
         let updates = await ring()
         defer { updates.cancel() }

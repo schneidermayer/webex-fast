@@ -253,10 +253,6 @@ struct CallStageView: View {
         HStack(spacing: 8) {
             if !call.phase.isOver { DeviceButtons(store: store, call: call) }
             if call.webLink == nil, !call.phase.isOver {
-                if call.isVideoOn {
-                    Button("Effects", systemImage: "camera.filters") { AVCaptureDevice.showSystemUserInterface(.videoEffects) }
-                        .help("Background blur, Portrait, Studio Light and Center Stage")
-                }
                 Menu { DeviceMenu() } label: { Image(systemName: "slider.horizontal.3") }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                     .padding(.horizontal, 12).frame(height: 36)

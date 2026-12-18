@@ -1,4 +1,3 @@
-import AuthenticationServices
 import WebexCore
 import WebKit
 
@@ -27,11 +26,12 @@ final class LoginBrowser: NSObject, WKNavigationDelegate, NSWindowDelegate {
         let window = NSWindow(contentRect: view.bounds, styleMask: [.titled, .closable, .resizable],
                               backing: .buffered, defer: false)
         window.title = "Sign in with Webex"
+        window.isReleasedWhenClosed = false
         window.contentView = view
         window.delegate = self
         window.center()
         window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         view.load(URLRequest(url: url))
         self.window = window
     }
@@ -45,7 +45,7 @@ final class LoginBrowser: NSObject, WKNavigationDelegate, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        finish(.failure(ASWebAuthenticationSessionError(.canceledLogin)))
+        finish(.failure(CancellationError()))
     }
 
     func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {

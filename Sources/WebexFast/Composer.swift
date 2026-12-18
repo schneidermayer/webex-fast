@@ -119,12 +119,15 @@ struct Composer: View {
             if mention != nil { await store.loadMembers(of: space.id) }
         }
         .task(id: space.id) {
-            dismissedMention = nil
+            dismissExistingMention()
             choosingFile = false
             await Task.yield()
             focused = true
         }
-        .onChange(of: store.editingMessage ?? store.replyingTo) { _, _ in focused = true }
+        .onChange(of: store.editingMessage ?? store.replyingTo) { _, _ in
+            dismissExistingMention()
+            focused = true
+        }
         .onChange(of: store.quotedMessage) { focused = true }
     }
 
@@ -275,6 +278,12 @@ struct Composer: View {
     private static let everyone = Person(id: "all", displayName: "All", email: "")
 
     /// The `@name` typed before the caret.
+    /// Suggests only for an `@` typed now, not for a mention the text already ends with.
+    private func dismissExistingMention() {
+        dismissedMention = nil
+        dismissedMention = mention?.range.location
+    }
+
     private var mention: Mention? {
         let text = input.wrappedValue
         guard text.contains("@") else { return nil }

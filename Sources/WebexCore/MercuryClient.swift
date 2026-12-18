@@ -158,8 +158,7 @@ extension String {
     /// Public ids are base64 of `ciscospark://<cluster>/<type>/<uuid>`. The cluster can contain colons,
     /// as in `urn:TEAM:eu-central-1_k`, which `URL` rejects.
     private var webexParts: [Substring]? {
-        let padded = self + String(repeating: "=", count: (4 - utf8.count % 4) % 4)
-        guard let data = Data(base64Encoded: padded), let decoded = String(data: data, encoding: .utf8),
+        guard let data = Data(base64URL: self), let decoded = String(data: data, encoding: .utf8),
               decoded.hasPrefix("ciscospark://") else { return nil }
         let parts = decoded.dropFirst("ciscospark://".count).split(separator: "/")
         return parts.count >= 3 ? parts : nil

@@ -158,11 +158,13 @@ public struct Message: Identifiable, Hashable, Sendable {
         return files.count > 1 ? "\(files.count) files" : "File"
     }
 
-    /// Whether the message mentions this person or everyone; the demo only has the text markup.
+    /// Whether someone else mentions this person or everyone; cached and demo messages only have the text markup.
     public func mentions(_ person: Person) -> Bool {
+        guard personId != person.id else { return false }
         let id = person.id.webexResourceId
         return mentioned.contains { $0 == "all" || $0.webexResourceId == id }
-            || text.contains("<@all>") || text.contains("<@personId:\(person.id)")
+            || text.contains("<@") && (text.contains("<@all>") || text.contains("<@personId:\(person.id)")
+                || text.contains("<@personId:\(id)") || !person.email.isEmpty && text.contains("<@personEmail:\(person.email)"))
     }
 
     /// Whether to reuse the previous message’s avatar and sender name.
