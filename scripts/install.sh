@@ -38,6 +38,8 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSCameraUsageDescription</key><string>webex-fast uses the camera for video calls and meetings.</string>
+  <!-- A thumbs-up in a work call should not set off fireworks. People can turn reactions on in Video Effects. -->
+  <key>NSCameraReactionEffectGesturesEnabledDefault</key><false/>
   <key>NSMicrophoneUsageDescription</key><string>webex-fast uses the microphone for audio and video calls.</string>
 </dict>
 </plist>

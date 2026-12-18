@@ -72,6 +72,17 @@ final class DemoUITests {
         try await see("Declined")
     }
 
+    @Test func callControls() async throws {
+        try await press("Simulate Incoming Video Call", role: "AXMenuItem")
+        try await press("Answer with audio")
+        try await press("Start video")
+        _ = try await element("AXButton", "Effects")
+        _ = try await element("AXButton", "Share screen")
+        try await press("Back to chat")
+        try await press("Stop video")
+        _ = try await element("AXButton", "Share screen")
+    }
+
     private func see(_ value: String) async throws {
         _ = try await element("AXStaticText", value)
     }
