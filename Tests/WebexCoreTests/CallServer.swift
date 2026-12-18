@@ -169,7 +169,8 @@ final class CallServer: URLProtocol, @unchecked Sendable {
             Self.update { locus in
                 var share = locus.mediaShares.array[0]
                 share["floor"] = floor.disposition == "GRANTED"
-                    ? ["disposition": "GRANTED", "beneficiary": ["id": "me"]] : ["disposition": "RELEASED"]
+                    ? ["disposition": "GRANTED", "beneficiary": ["id": "me", "deviceUrl": floor.beneficiary.devices.array.first?["url"] ?? .null]]
+                    : ["disposition": "RELEASED"]
                 locus["mediaShares"] = [share]
             }
             return (200, .null, [:])

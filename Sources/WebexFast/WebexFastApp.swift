@@ -95,7 +95,7 @@ struct WebexFastApp: App {
             CommandMenu("Call") {
                 if let call = store.activeCall {
                     DeviceButtons(store: store, call: call, menu: true).environment(media)
-                    if call.transport == .demo {
+                    if call.canRaiseHand {
                         Button(call.isHandRaised ? "Lower Hand" : "Raise Hand") { store.toggleHandRaise() }
                             .keyboardShortcut("r", modifiers: [.command, .shift])
                     }

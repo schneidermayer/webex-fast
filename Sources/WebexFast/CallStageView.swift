@@ -56,6 +56,7 @@ struct CallStageView: View {
     let store: AppStore
     let call: CallSession
     @Environment(CallMedia.self) private var media
+    @State private var showsPeople = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -91,7 +92,8 @@ struct CallStageView: View {
 
     private var nativeStage: some View {
         let others = call.participants.filter { !$0.isSelf }
-        let sharer = others.first(where: \.isScreenSharing)
+        // Our own entry shares only from another of our devices.
+        let sharer = call.isScreenSharing ? nil : call.participants.first(where: \.isScreenSharing)
         let quiet = !others.contains(where: \.isVideoOn)
         let name = others.count == 1 ? others[0].name : call.title
         return VStack(spacing: 8) {
@@ -115,13 +117,22 @@ struct CallStageView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(white: 0.16))
             .overlay(alignment: .bottomLeading) {
-                if let text = sharer.map({ "\($0.name) is sharing" })
+                if let text = sharer.map({ $0.isSelf ? "Shared from your other device" : "\($0.name) is sharing" })
                     ?? (call.isScreenSharing ? "You’re sharing your screen" : call.isMuted ? "You’re muted" : nil),
                    !call.phase.isOver {
                     Label(text, systemImage: sharer == nil && !call.isScreenSharing ? "mic.slash.fill" : "rectangle.on.rectangle")
                         .font(.callout)
                         .padding(.horizontal, 10).frame(height: 26)
                         .background(.black.opacity(0.6), in: Capsule())
+                        .padding(10)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if others.count == 1, others[0].isMuted, !call.phase.isOver {
+                    Image(systemName: "mic.slash.fill").foregroundStyle(.red)
+                        .help("\(others[0].name) is muted")
+                        .frame(width: 26, height: 26)
+                        .background(.black.opacity(0.6), in: Circle())
                         .padding(10)
                 }
             }
@@ -188,6 +199,7 @@ struct CallStageView: View {
                     VStack(spacing: 8) {
                         Avatar(name: person.name, size: 46)
                         HStack(spacing: 5) {
+                            if person.isHandRaised { Image(systemName: "hand.raised.fill").foregroundStyle(.yellow) }
                             if person.isMuted { Image(systemName: "mic.slash.fill").foregroundStyle(.red) }
                             Text(person.name).lineLimit(1)
                         }
@@ -206,6 +218,22 @@ struct CallStageView: View {
         .defaultScrollAnchor(.center)
     }
 
+    private var roster: some View {
+        List(call.participants.sorted { ($0.isHandRaised ? 0 : 1, $0.name) < ($1.isHandRaised ? 0 : 1, $1.name) }) { person in
+            HStack(spacing: 8) {
+                Avatar(name: person.name, size: 24)
+                Text(person.isSelf ? "\(person.name) (you)" : person.name).lineLimit(1)
+                Spacer()
+                if person.isHandRaised { Image(systemName: "hand.raised.fill").foregroundStyle(.yellow) }
+                if person.isScreenSharing { Image(systemName: "rectangle.on.rectangle") }
+                Image(systemName: person.isVideoOn ? "video.fill" : "video.slash.fill").foregroundStyle(.secondary)
+                Image(systemName: person.isMuted ? "mic.slash.fill" : "mic.fill")
+                    .foregroundStyle(person.isMuted ? .red : .secondary)
+            }
+        }
+        .frame(width: 300, height: min(420, CGFloat(call.participants.count) * 34 + 16))
+    }
+
     private var controls: some View {
         HStack(spacing: 8) {
             if !call.phase.isOver { DeviceButtons(store: store, call: call) }
@@ -215,10 +243,14 @@ struct CallStageView: View {
                     .foregroundStyle(call.isScreenSharing ? .green : .white)
                     .disabled(call.phase != .connected && !call.isScreenSharing)
             }
-            if call.transport == .demo {
+            if call.canRaiseHand {
                 Button(call.isHandRaised ? "Lower hand" : "Raise hand", systemImage: "hand.raised.fill",
                        action: store.toggleHandRaise)
                     .foregroundStyle(call.isHandRaised ? .yellow : .white)
+            }
+            if case .native = call.transport, call.participants.count > 2, !call.phase.isOver {
+                Button("People \(call.participants.count)", systemImage: "person.2.fill") { showsPeople.toggle() }
+                    .popover(isPresented: $showsPeople) { roster }
             }
             if call.phase.isOver {
                 Button("Close", action: store.endCall)

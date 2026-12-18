@@ -180,14 +180,15 @@ private struct Detail: View {
                 .padding(9)
                 .background(.orange.opacity(0.12))
             }
-            if let incoming = store.incomingCall {
+            if let incoming = store.incomingCall ?? store.waitingCall {
+                let answer = store.incomingCall == nil ? "End call and answer" : "Answer"
                 HStack {
                     CallAvatar(store: store, call: incoming)
                     Text(incoming.ringingText).fontWeight(.semibold)
                     Spacer()
                     Button("Decline", role: .destructive) { store.declineIncomingCall() }
-                    IconButton("Answer with audio", "phone.fill", tint: .webexGreen) { store.acceptIncomingCall(video: false) }
-                    IconButton("Answer with video", "video.fill", tint: .webexGreen) { store.acceptIncomingCall(video: true) }
+                    IconButton("\(answer) with audio", "phone.fill", tint: .webexGreen) { store.acceptIncomingCall(video: false) }
+                    IconButton("\(answer) with video", "video.fill", tint: .webexGreen) { store.acceptIncomingCall(video: true) }
                 }
                 .padding(12)
                 .background(.green.opacity(0.14))

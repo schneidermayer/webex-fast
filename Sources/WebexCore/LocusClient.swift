@@ -266,10 +266,10 @@ actor LocusClient {
         }
     }
 
-    func liftHostMute(_ leg: Leg) async throws {
+    /// Changes our own participant controls, such as the host mute or a raised hand.
+    func controls(_ leg: Leg, _ body: JSON) async throws {
         guard let id = latest[leg.call]?.me.id.string else { return }
-        try await send("PATCH", leg.call.appending(path: "participant/\(id)/controls"),
-                       body: ["audio": ["muted": false]])
+        try await send("PATCH", leg.call.appending(path: "participant/\(id)/controls"), body: body)
         refresh(leg.call)
     }
 
@@ -370,12 +370,12 @@ actor LocusClient {
     }
 
     static func floorBody(granted: Bool, me: URL, device url: URL) -> JSON {
-        guard granted else { return ["floor": ["disposition": "RELEASED"]] }
         let person = JSON.string(me.absoluteString)
-        return ["floor": [
-            "disposition": "GRANTED", "requester": ["url": person],
+        var floor: JSON = [
+            "disposition": granted ? "GRANTED" : "RELEASED", "requester": ["url": person],
             "beneficiary": ["url": person, "devices": [device(url)]],
-            "shareInstanceId": .string(UUID().uuidString.lowercased()),
-        ]]
+        ]
+        if granted { floor["shareInstanceId"] = .string(UUID().uuidString.lowercased()) }
+        return ["floor": floor]
     }
 }

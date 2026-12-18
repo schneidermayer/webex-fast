@@ -146,13 +146,13 @@ extension AppStore {
         }
     }
 
+    /// The first caller waiting for the current call to end.
+    public var waitingCall: CallSession? {
+        isFree ? nil : waitingCalls.values.min { $0.startedAt < $1.startedAt }
+    }
+
     private func hold(_ call: CallSession, at url: URL) {
         waitingCalls[url] = call
-        if !isFree {
-            let notice = "\(call.caller ?? call.title) is calling."
-            activeCall?.notice = notice
-            expire(notice)
-        }
         Task {
             try? await Task.sleep(for: .seconds(60))
             if waitingCalls[url]?.id == call.id { settle(waiting: url, missed: true) }
@@ -209,6 +209,9 @@ extension CallSession {
     var address: URL? { if case .native(.incoming(let url)) = transport { url } else { nil } }
 
     public var webLink: URL? { if case .web(let url) = transport { url } else { nil } }
+
+    /// Hands are raised in meetings, not in calls between two people.
+    public var canRaiseHand: Bool { transport == .demo || webLink == nil && participants.count > 2 && phase == .connected }
 
     public var canUseMeetingPage: Bool {
         if case .ended = phase { return false }

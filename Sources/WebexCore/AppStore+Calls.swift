@@ -71,8 +71,11 @@ extension AppStore {
         open(call)
     }
 
+    /// Answers the ringing call, or ends the current call to answer a waiting one.
     public func acceptIncomingCall(video: Bool) {
-        guard isFree, !startingCall, var call = incomingCall else { return }
+        guard !startingCall, var call = incomingCall ?? waitingCall else { return }
+        if let url = call.address { waitingCalls[url] = nil }
+        if !isFree { endCall() }
         call.isVideoOn = video
         call.kind = video ? .video : .audio
         call.incoming = true
@@ -83,10 +86,11 @@ extension AppStore {
     }
 
     public func declineIncomingCall() {
-        guard let call = incomingCall else { return }
+        guard let call = incomingCall ?? waitingCall else { return }
         record(call, as: .declined)
         decline(call)
         incomingCall = nil
+        if let url = call.address { waitingCalls[url] = nil }
     }
 
     func record(_ call: CallSession, as outcome: RecentCall.Direction? = nil) {
@@ -119,6 +123,7 @@ extension AppStore {
 
     public func toggleHandRaise() {
         activeCall?.isHandRaised.toggle()
+        native?.syncHand()
     }
 
     public func endCall() {
