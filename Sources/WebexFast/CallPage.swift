@@ -10,7 +10,7 @@ let callPage = """
       border-radius: 10px; background: #161616; box-shadow: 0 2px 12px #0008
     }
     .share.remote #remote { top: 12px; z-index: 1 }
-    .quiet #remote { visibility: hidden }
+    .quiet #remote, .minimized video { visibility: hidden }
     .self #self { bottom: 12px; z-index: 2; transform: scaleX(-1) }
     </style>
     <body>
@@ -23,48 +23,116 @@ let callPage = """
     const show = (name, visible) => document.body.classList.toggle(name, visible);
     const report = event => window.webkit.messageHandlers.call.postMessage(event);
     const voice = {echoCancellation: true, noiseSuppression: true, autoGainControl: true};
-    const picture = {width: {ideal: 1280}, height: {ideal: 720}};
-    let connection, audio, video, slides;
+    const picture = {width: {ideal: 1280}, height: {ideal: 720}, frameRate: {max: 30}};
+    let connection, audio, video, slides, lastFrame = 0;
     let microphone, camera, screen, muted = false, videoOn = false, closed = false;
+    // Labels of the chosen devices by kind. Device IDs change with every page.
+    let chosen = {};
+
+    async function find(kind) {
+      if (!chosen[kind]) return;
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      return devices.find(device => device.kind === kind && device.label === chosen[kind])?.deviceId;
+    }
+
+    // Opens the chosen device, or the default one if it is missing.
+    async function open(kind) {
+      const type = kind === "audioinput" ? "audio" : "video";
+      const get = async id => {
+        const base = type === "audio" ? voice : picture;
+        const stream = await navigator.mediaDevices.getUserMedia({[type]: id ? {...base, deviceId: {exact: id}} : base});
+        return stream.getTracks()[0];
+      };
+      const id = await find(kind);
+      const track = await get(id);
+      if (id || !chosen[kind] || track.label === chosen[kind]) return track;
+      // Labels appear only after the first grant.
+      const late = await find(kind);
+      if (!late) return track;
+      track.stop();
+      return get(late).catch(() => get());
+    }
+
+    async function reportDevices() {
+      const using = {audioinput: microphone?.label, videoinput: camera?.label ?? chosen.videoinput,
+                     audiooutput: chosen.audiooutput};
+      const speakers = !!element("sound").setSinkId;
+      const devices = (await navigator.mediaDevices.enumerateDevices())
+        .filter(device => device.label && (speakers || device.kind !== "audiooutput"));
+      report({devices: devices.map(({kind, label}) => ({kind, label, selected: label === using[kind]}))});
+    }
+
+    async function setSpeaker() {
+      await element("sound").setSinkId?.(await find("audiooutput") ?? "").catch(() => {});
+    }
 
     function useMicrophone(track) {
       microphone = track;
       track.enabled = !muted;
-      track.onended = reopenMicrophone;
-    }
-
-    async function reopenMicrophone() {
-      if (closed) return;
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({audio: voice});
-        if (closed) return stream.getTracks().forEach(track => track.stop());
-        useMicrophone(stream.getAudioTracks()[0]);
-        await audio?.sender.replaceTrack(microphone);
-      } catch { report("microphoneLost"); }
+      track.onended = () => reopen("audioinput");
     }
 
     function useCamera(track) {
       camera = track ?? null;
-      if (camera) camera.onended = () => { useCamera(null); report("cameraLost"); };
+      if (camera) camera.onended = () => reopen("videoinput");
+      else show("self", false);
       element("self").srcObject = camera && new MediaStream([camera]);
-      show("self", !!camera);
+    }
+    // Shows the self-view with its first picture rather than as a black box.
+    element("self").onresize = () => show("self", !!camera);
+
+    // Switches to the chosen or default device, also when the current one went away.
+    async function reopen(kind) {
+      const mic = kind === "audioinput";
+      if (closed || !mic && !videoOn) return;
+      try {
+        const track = await open(kind);
+        if (closed || !mic && !videoOn) return track.stop();
+        const current = mic ? microphone : camera;
+        if (current) { current.onended = null; current.stop(); }
+        if (mic) useMicrophone(track); else useCamera(track);
+        await (mic ? audio : video)?.sender.replaceTrack(track);
+      } catch {
+        if ((mic ? microphone : camera)?.readyState === "ended") report(mic ? "microphoneLost" : "cameraLost");
+      }
     }
 
-    async function capture(withVideo, withMute) {
+    async function choose(kind, label) {
+      chosen[kind] = label;
+      if (kind === "audiooutput") await setSpeaker(); else await reopen(kind);
+      await reportDevices();
+    }
+
+    navigator.mediaDevices.ondevicechange = async () => {
+      if (closed || !microphone) return;
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const present = kind => devices.find(device => device.kind === kind && device.label === chosen[kind]);
+      // Follow the system default, which comes first, unless the chosen microphone is there.
+      // A microphone that went away reopens on its own.
+      const input = present("audioinput") ?? devices.find(device => device.kind === "audioinput");
+      if (input && microphone.readyState === "live" && input.deviceId !== microphone.getSettings().deviceId) {
+        await reopen("audioinput");
+      }
+      if (camera && present("videoinput") && camera.label !== chosen.videoinput) await reopen("videoinput");
+      await setSpeaker();
+      await reportDevices();
+    };
+
+    async function capture(withVideo, withMute, labels) {
+      chosen = labels;
       muted = withMute;
       videoOn = withVideo;
-      let stream;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({audio: voice, video: withVideo && picture});
-      } catch (error) {
-        if (!withVideo) return {error: error.name};
-        try { stream = await navigator.mediaDevices.getUserMedia({audio: voice}); }
-        catch (error) { return {error: error.name}; }
+      const [mic, cam] = await Promise.allSettled([open("audioinput"), withVideo && open("videoinput")]);
+      const track = cam.value || null;
+      if (closed || mic.status === "rejected") {
+        for (const each of [mic.value, track]) each?.stop();
+        return closed ? null : {error: mic.reason.name};
       }
-      if (closed) return stream.getTracks().forEach(track => track.stop());
-      useMicrophone(stream.getAudioTracks()[0]);
-      const [track] = stream.getVideoTracks();
-      if (videoOn) useCamera(track); else track?.stop();
+      useMicrophone(mic.value);
+      // Video may have been switched on and off while the devices opened.
+      if (videoOn && !camera && track) useCamera(track); else track?.stop();
+      await setSpeaker();
+      reportDevices();
       return {camera: !!track};
     }
 
@@ -88,22 +156,34 @@ let callPage = """
     // The far end keeps its track when its camera is off, so only arriving frames tell.
     function watchFrames() {
       const remote = element("remote");
-      let last = -Infinity, shown = false;
-      const arrived = () => {
-        last = performance.now();
-        remote.requestVideoFrameCallback(arrived);
+      let shown = false;
+      const live = visible => {
+        shown = visible;
+        show("remote", visible);
+        report(visible ? "videoStarted" : "videoStopped");
       };
-      remote.requestVideoFrameCallback(arrived);
-      const timer = setInterval(() => {
-        if (closed) return clearInterval(timer);
-        const live = performance.now() - last < 4000;
-        if (live === shown) return;
-        shown = live;
-        show("remote", live);
-        report(live ? "videoStarted" : "videoStopped");
-      }, 250);
+      // Wakes when frames may have stopped instead of polling. Minimized videos present no frames.
+      const check = () => {
+        if (closed) return;
+        const left = lastFrame + 4000 - performance.now();
+        if (left > 0 || document.body.classList.contains("minimized")) setTimeout(check, left > 0 ? left : 4000);
+        else live(false);
+      };
+      const arrived = () => {
+        lastFrame = performance.now();
+        if (shown || closed) return;
+        live(true);
+        setTimeout(check, 4000);
+      };
+      const frame = () => { arrived(); remote.requestVideoFrameCallback(frame); };
+      remote.requestVideoFrameCallback(frame);
       // Hidden videos present no frames, so decoding starts before the picture is shown.
-      remote.onresize = () => { if (remote.videoWidth) last = performance.now(); };
+      remote.onresize = () => { if (remote.videoWidth) arrived(); };
+    }
+
+    function minimize(on) {
+      show("minimized", on);
+      lastFrame = performance.now();
     }
 
     // Right after a restart the state still reads "complete", but the candidates are gone.
@@ -143,14 +223,13 @@ let callPage = """
     function setMuted(value) {
       muted = value;
       if (microphone) microphone.enabled = !value;
-      if (!value && microphone?.readyState === "ended") reopenMicrophone();
+      if (!value && microphone?.readyState === "ended") reopen("audioinput");
     }
 
     async function setVideo(on) {
       videoOn = on;
       if (on && !camera) {
-        const stream = await navigator.mediaDevices.getUserMedia({video: picture});
-        const [track] = stream.getVideoTracks();
+        const track = await open("videoinput");
         if (closed || !videoOn || camera) track.stop(); else useCamera(track);
       } else if (!on && camera) {
         camera.onended = null;
@@ -169,7 +248,8 @@ let callPage = """
       const started = performance.now();
       let stream;
       try {
-        stream = await navigator.mediaDevices.getDisplayMedia({video: true});
+        // Matches the 1080p Webex accepts. Slides need detail, not motion.
+        stream = await navigator.mediaDevices.getDisplayMedia({video: {width: {max: 1920}, height: {max: 1080}, frameRate: {max: 15}}});
       } catch (error) {
         const refused = error.name === "NotAllowedError" || error.name === "AbortError";
         // Nobody cancels a picker this fast: macOS refused to show it.
@@ -197,6 +277,7 @@ let callPage = """
 
     function close() {
       closed = true;
+      navigator.mediaDevices.ondevicechange = null;
       for (const track of [microphone, camera, screen]) {
         if (!track) continue;
         track.onended = null;

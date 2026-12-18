@@ -5,12 +5,14 @@ import WebexCore
 @MainActor @Observable
 final class CallMedia {
     weak var webView: WKWebView?
+    weak var page: CallMediaPage?
     var microphone: WKMediaCaptureState = .none
     var camera: WKMediaCaptureState = .none
     var sharing = false
     var remoteVideo = false
     var status: String?
     var error: String?
+    var devices: [MediaDevice] = []
 
     func reset() {
         camera = .none
@@ -19,6 +21,12 @@ final class CallMedia {
         sharing = false
         status = nil
         remoteVideo = false
+        devices = []
+    }
+
+    func choose(_ kind: MediaDevice.Kind, _ label: String) {
+        kind.chosen = label
+        page?.choose(kind, label)
     }
 
     func toggleMute(_ store: AppStore) {
@@ -141,7 +149,7 @@ struct CallWebView: NSViewRepresentable {
             case "stopped": store.activeCall?.isScreenSharing = false
             case "shareFailed":
                 store.activeCall?.isScreenSharing = false
-                media.error = "Screen sharing is unavailable. Check your screen recording permissions."
+                media.error = CallMediaError.screen.errorDescription
             case "failed": media.error = "Couldn’t start the local WebRTC call."
             default: media.status = value
             }

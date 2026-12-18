@@ -9,6 +9,7 @@
 - [ ] Disconnect and reconnect during chat and calls. Check recovery without restarting.
 - [ ] Open an image in Quick Look.
 - [ ] Enable read receipts and verify read status on a phone.
+- [ ] In a call, switch devices, plug in a headset and unplug the camera. Check that background blur reaches the far end, gestures trigger no reactions and the sharing bar stays out of the shared screen.
 
 ## Open issues
 

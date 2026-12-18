@@ -55,7 +55,7 @@ var loopbackPage: String {
       } else if (!camera && !startingCamera) {
         startingCamera = true;
         try {
-          camera = devices ? (await navigator.mediaDevices.getUserMedia({video: true})).getVideoTracks()[0] : sample();
+          camera = devices ? (await navigator.mediaDevices.getUserMedia({video: {width: {ideal: 1280}, height: {ideal: 720}, frameRate: {max: 30}}})).getVideoTracks()[0] : sample();
         } catch {
           report("Camera unavailable · demo video");
           camera = sample();
@@ -70,7 +70,7 @@ var loopbackPage: String {
       if (sharing && !screen && !choosingScreen) {
         choosingScreen = true;
         try {
-          screen = (await navigator.mediaDevices.getDisplayMedia({video: true})).getVideoTracks()[0];
+          screen = (await navigator.mediaDevices.getDisplayMedia({video: {width: {max: 1920}, height: {max: 1080}, frameRate: {max: 15}}})).getVideoTracks()[0];
           screen.onended = () => report("stopped");
           if (sharing) report("sharing");
         } catch (error) {

@@ -416,6 +416,19 @@ struct NativeCallTests {
         await until("gives up") { store.activeCall?.phase == .failed("The connection to the call was lost.") }
     }
 
+    @Test func lostDevicesTurnOffVideoAndMuteWithAHint() async throws {
+        let updates = try start(.person("elena@example.org"), video: true)
+        defer { updates.cancel() }
+        try await connect()
+        try media(.cameraLost)
+        #expect(store.activeCall?.isVideoOn == false)
+        #expect(store.activeCall?.notice == "The camera was disconnected.")
+        await until("stops the camera") { engine.log.last == "video" }
+        try media(.microphoneLost)
+        #expect(store.activeCall?.isMuted == true)
+        await until("mutes") { engine.log.contains("mute") }
+    }
+
     @Test func rejectedMeetingsOpenTheirPage() async throws {
         CallServer.change { $0.rejectsJoin = true }
         let page = try #require(URL(string: "https://example.webex.com/m/1"))

@@ -8,20 +8,23 @@ import WebKit
 final class CallMediaPage: NSObject, CallMediaEngine, WKScriptMessageHandler, WKNavigationDelegate {
     let view: WKWebView
     private let permissions = MediaPermissionDelegate()
+    private let media: CallMedia
     private let onReady: (CallMediaPage) -> Void
     private let onEvent: (CallMediaEvent) -> Void
-    private let onVideo: (Bool) -> Void
     private var loaded = false
     /// Webex sends a black picture while nobody has a camera on.
     var quiet = false {
-        didSet { if loaded, quiet != oldValue { showQuiet() } }
+        didSet { if loaded, quiet != oldValue { apply() } }
+    }
+    /// Nobody sees the videos of a minimized call, so the page stops drawing them.
+    var minimized = false {
+        didSet { if loaded, minimized != oldValue { apply() } }
     }
 
-    init(onReady: @escaping (CallMediaPage) -> Void, onEvent: @escaping (CallMediaEvent) -> Void,
-         onVideo: @escaping (Bool) -> Void) {
+    init(media: CallMedia, onReady: @escaping (CallMediaPage) -> Void, onEvent: @escaping (CallMediaEvent) -> Void) {
+        self.media = media
         self.onReady = onReady
         self.onEvent = onEvent
-        self.onVideo = onVideo
         let config = WKWebViewConfiguration()
         config.mediaTypesRequiringUserActionForPlayback = []
         config.websiteDataStore = .nonPersistent()
@@ -51,7 +54,7 @@ final class CallMediaPage: NSObject, CallMediaEngine, WKScriptMessageHandler, WK
     func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
         guard !loaded else { return }
         loaded = true
-        showQuiet()
+        apply()
         onReady(self)
     }
 
@@ -62,16 +65,24 @@ final class CallMediaPage: NSObject, CallMediaEngine, WKScriptMessageHandler, WK
     func webViewWebContentProcessDidTerminate(_ view: WKWebView) { onEvent(.failed) }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.webView === view, let event = message.body as? String else { return }
-        switch event {
-        case "videoStarted": onVideo(true)
-        case "videoStopped": onVideo(false)
-        default: if let event = CallMediaEvent(rawValue: event) { onEvent(event) }
+        guard message.webView === view else { return }
+        switch message.body {
+        case "videoStarted" as String: media.remoteVideo = true
+        case "videoStopped" as String: media.remoteVideo = false
+        case let event as String: if let event = CallMediaEvent(rawValue: event) { onEvent(event) }
+        case let body as [String: Any]:
+            let devices = (body["devices"] as? [[String: Any]] ?? []).compactMap(MediaDevice.init)
+            if devices != media.devices { media.devices = devices }
+        default: break
         }
     }
 
-    private func showQuiet() {
-        Task { _ = try? await run("show('quiet', quiet)", ["quiet": quiet]) }
+    private func apply() {
+        Task { _ = try? await run("show('quiet', quiet); minimize(minimized)", ["quiet": quiet, "minimized": minimized]) }
+    }
+
+    func choose(_ kind: MediaDevice.Kind, _ label: String) {
+        Task { _ = try? await run("await choose(kind, label)", ["kind": kind.rawValue, "label": label]) }
     }
 
     // MARK: Media
@@ -80,7 +91,9 @@ final class CallMediaPage: NSObject, CallMediaEngine, WKScriptMessageHandler, WK
         guard ![.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .audio)) else {
             throw CallMediaError.microphoneDenied
         }
-        let result = try await run("return await capture(video, muted)", ["video": video, "muted": muted]) as? [String: Any]
+        let chosen = MediaDevice.Kind.allCases.reduce(into: [String: String]()) { $0[$1.rawValue] = $1.chosen }
+        let result = try await run("return await capture(video, muted, chosen)",
+                                   ["video": video, "muted": muted, "chosen": chosen]) as? [String: Any]
         switch result?["error"] as? String {
         case nil: return result?["camera"] as? Bool ?? false
         case "NotAllowedError", "SecurityError": throw CallMediaError.microphoneDenied
@@ -157,24 +170,60 @@ struct NativeCallView: NSViewRepresentable {
     let id: String
     let media: CallMedia
     let quiet: Bool
+    let minimized: Bool
 
     func makeCoordinator() -> CallMediaPage {
-        CallMediaPage { [store, id] page in
+        CallMediaPage(media: media) { [store, id] page in
             store.attach(page, to: id)
         } onEvent: { [store, id] event in
             store.mediaChanged(event, in: id)
-        } onVideo: { [media] in
-            media.remoteVideo = $0
         }
     }
 
     func makeNSView(context: Context) -> WKWebView {
         media.reset()
+        media.page = context.coordinator
         context.coordinator.load()
         return context.coordinator.view
     }
 
-    func updateNSView(_ view: WKWebView, context: Context) { context.coordinator.quiet = quiet }
+    func updateNSView(_ view: WKWebView, context: Context) {
+        context.coordinator.quiet = quiet
+        context.coordinator.minimized = minimized
+    }
 
     static func dismantleNSView(_ view: WKWebView, coordinator: CallMediaPage) { coordinator.close() }
+}
+
+/// A microphone, speaker or camera as the call page lists it.
+struct MediaDevice: Identifiable, Hashable {
+    enum Kind: String, CaseIterable {
+        case audioinput, audiooutput, videoinput
+
+        var title: String {
+            switch self {
+            case .audioinput: "Microphone"
+            case .audiooutput: "Speaker"
+            case .videoinput: "Camera"
+            }
+        }
+
+        /// The label of the device last chosen. WebKit’s device IDs change with every page.
+        var chosen: String? {
+            get { UserDefaults.standard.string(forKey: title.lowercased()) }
+            nonmutating set { UserDefaults.standard.set(newValue, forKey: title.lowercased()) }
+        }
+    }
+
+    let kind: Kind
+    let label: String
+    let selected: Bool
+    var id: String { "\(kind.rawValue) \(label)" }
+
+    init?(_ info: [String: Any]) {
+        guard let kind = (info["kind"] as? String).flatMap(Kind.init), let label = info["label"] as? String else { return nil }
+        self.kind = kind
+        self.label = label
+        selected = info["selected"] as? Bool == true
+    }
 }

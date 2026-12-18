@@ -9,7 +9,7 @@ public enum CallMediaError: LocalizedError, Equatable {
             "webex-fast can’t use the microphone. Allow it in System Settings › Privacy & Security › Microphone, then try again."
         case .microphoneMissing: "No working microphone was found. Connect one, then try again."
         case .camera: "The camera is unavailable. Check System Settings › Privacy & Security › Camera."
-        case .screen: "Screen sharing is unavailable. Check System Settings › Privacy & Security › Screen & System Audio Recording."
+        case .screen: "Screen sharing is unavailable. Check System Settings › Privacy & Security › Screen & System Audio Recording, then restart webex-fast."
         case .unavailable(let reason): "The call’s audio and video failed: \(reason)"
         }
     }
@@ -340,7 +340,7 @@ final class NativeCall {
         case .shareEnded:
             stopSharing()
         case .cameraLost:
-            update { $0.isVideoOn = false; $0.notice = CallMediaError.camera.errorDescription }
+            update { $0.isVideoOn = false; $0.notice = "The camera was disconnected." }
             syncVideo()
         case .microphoneLost:
             update { $0.isMuted = true; $0.notice = "The microphone was disconnected. Unmute to try again." }

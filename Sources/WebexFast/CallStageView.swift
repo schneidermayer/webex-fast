@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 import WebKit
 import WebexCore
@@ -56,6 +57,7 @@ struct CallStageView: View {
     let store: AppStore
     let call: CallSession
     @Environment(CallMedia.self) private var media
+    @State private var indicator = SharingIndicator()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -74,8 +76,11 @@ struct CallStageView: View {
             .padding(.horizontal, 14)
             .frame(height: 48)
             if let error = call.notice ?? media.error {
-                Text(error).font(.callout).foregroundStyle(.orange)
-                    .textSelection(.enabled).padding(.horizontal, 14).padding(.bottom, 8)
+                HStack {
+                    Text(error).foregroundStyle(.orange).textSelection(.enabled)
+                    if let url = CallMediaError.settings(for: error) { Link("Open System Settings", destination: url) }
+                }
+                .font(.callout).padding(.horizontal, 14).padding(.bottom, 8)
             }
             switch call.transport {
             case .demo: demoStage
@@ -87,6 +92,10 @@ struct CallStageView: View {
         .foregroundStyle(.white)
         .background(Color(white: 0.095))
         .environment(\.colorScheme, .dark)
+        .onChange(of: call.isScreenSharing, initial: true) { _, sharing in
+            if sharing { indicator.show(store) } else { indicator.hide() }
+        }
+        .onDisappear { indicator.hide() }
     }
 
     private var nativeStage: some View {
@@ -96,7 +105,7 @@ struct CallStageView: View {
         let name = others.count == 1 ? others[0].name : call.title
         return VStack(spacing: 8) {
             ZStack {
-                NativeCallView(store: store, id: call.id, media: media, quiet: quiet)
+                NativeCallView(store: store, id: call.id, media: media, quiet: quiet, minimized: store.isCallMinimized)
                 if call.phase.isOver {
                     endedMessage
                 } else if !media.remoteVideo || quiet, sharer == nil {
@@ -115,14 +124,14 @@ struct CallStageView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(white: 0.16))
             .overlay(alignment: .bottomLeading) {
-                if let text = sharer.map({ "\($0.name) is sharing" })
-                    ?? (call.isScreenSharing ? "You’re sharing your screen" : call.isMuted ? "You’re muted" : nil),
-                   !call.phase.isOver {
-                    Label(text, systemImage: sharer == nil && !call.isScreenSharing ? "mic.slash.fill" : "rectangle.on.rectangle")
-                        .font(.callout)
-                        .padding(.horizontal, 10).frame(height: 26)
-                        .background(.black.opacity(0.6), in: Capsule())
-                        .padding(10)
+                if !call.phase.isOver {
+                    HStack(spacing: 6) {
+                        if let text = sharer.map({ "\($0.name) is sharing" }) ?? (call.isScreenSharing ? "You’re sharing your screen" : nil) {
+                            badge(text, "rectangle.on.rectangle")
+                        }
+                        if call.isMuted { badge("You’re muted", "mic.slash.fill") }
+                    }
+                    .padding(10)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -135,9 +144,8 @@ struct CallStageView: View {
         VStack(spacing: 14) {
             Text(call.phase.label).font(.title3).multilineTextAlignment(.center)
                 .textSelection(.enabled).frame(maxWidth: 440)
-            if call.phase == .failed(CallMediaError.microphoneDenied.localizedDescription) {
-                Link("Open Microphone Settings", destination:
-                    URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
+            if case .failed(let reason) = call.phase, let url = CallMediaError.settings(for: reason) {
+                Link("Open System Settings", destination: url)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -181,6 +189,13 @@ struct CallStageView: View {
         .padding(.horizontal, 12)
     }
 
+    private func badge(_ text: String, _ icon: String) -> some View {
+        Label(text, systemImage: icon)
+            .font(.callout)
+            .padding(.horizontal, 10).frame(height: 26)
+            .background(.black.opacity(0.6), in: Capsule())
+    }
+
     private func participants(_ people: [CallParticipant]) -> some View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
@@ -210,10 +225,15 @@ struct CallStageView: View {
         HStack(spacing: 8) {
             if !call.phase.isOver { DeviceButtons(store: store, call: call) }
             if call.webLink == nil, !call.phase.isOver {
-                Button(call.isScreenSharing ? "Stop sharing" : "Share", systemImage: "rectangle.on.rectangle",
-                       action: store.toggleScreenShare)
-                    .foregroundStyle(call.isScreenSharing ? .green : .white)
-                    .disabled(call.phase != .connected && !call.isScreenSharing)
+                if call.isVideoOn {
+                    Button("Effects", systemImage: "camera.filters") { AVCaptureDevice.showSystemUserInterface(.videoEffects) }
+                        .help("Background blur, Portrait, Studio Light and Center Stage")
+                }
+                Menu { DeviceMenu() } label: { Image(systemName: "slider.horizontal.3") }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .padding(.horizontal, 12).frame(height: 36)
+                    .background(.white.opacity(0.13), in: Capsule())
+                    .help("Microphone, speaker and camera")
             }
             if call.transport == .demo {
                 Button(call.isHandRaised ? "Lower hand" : "Raise hand", systemImage: "hand.raised.fill",
@@ -265,5 +285,42 @@ struct DeviceButtons: View {
             .keyboardShortcut(menu ? KeyboardShortcut("v", modifiers: [.command, .shift]) : nil)
             .help(video ? "Stop camera (⇧⌘V)" : "Start camera (⇧⌘V)")
         }
+        if ours, !call.phase.isOver {
+            Button(call.isScreenSharing ? "Stop sharing" : "Share screen", systemImage: "rectangle.on.rectangle",
+                   action: store.toggleScreenShare)
+                .keyboardShortcut(menu ? KeyboardShortcut("s", modifiers: [.command, .shift]) : nil)
+                .foregroundStyle(call.isScreenSharing ? Color.green : .primary)
+                .disabled(call.phase != .connected && !call.isScreenSharing)
+                .help(call.isScreenSharing ? "Stop sharing (⇧⌘S)" : "Share your screen (⇧⌘S)")
+        }
+    }
+}
+
+/// Device pickers plus the system’s video effects and microphone modes, which apply to WebKit’s capture too.
+struct DeviceMenu: View {
+    @Environment(CallMedia.self) private var media
+
+    var body: some View {
+        ForEach(MediaDevice.Kind.allCases, id: \.self) { kind in
+            let devices = media.devices.filter { $0.kind == kind }
+            if let current = devices.first(where: \.selected) ?? devices.first {
+                Picker(kind.title, selection: Binding { current.label } set: { media.choose(kind, $0) }) {
+                    ForEach(devices) { Text($0.label).tag($0.label) }
+                }
+                .pickerStyle(.inline)
+            }
+        }
+        Divider()
+        Button("Video Effects…") { AVCaptureDevice.showSystemUserInterface(.videoEffects) }
+        Button("Microphone Mode…") { AVCaptureDevice.showSystemUserInterface(.microphoneModes) }
+    }
+}
+
+private extension CallMediaError {
+    /// The privacy pane in System Settings that fixes the error with this message.
+    static func settings(for message: String) -> URL? {
+        let panes: [(Self, String)] = [(.microphoneDenied, "Microphone"), (.camera, "Camera"), (.screen, "ScreenCapture")]
+        guard let pane = panes.first(where: { $0.0.errorDescription == message })?.1 else { return nil }
+        return URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(pane)")
     }
 }
