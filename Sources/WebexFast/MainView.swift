@@ -5,29 +5,28 @@ struct MainView: View {
     let store: AppStore
     @Bindable var panels: Panels
     @Environment(\.colorScheme) private var scheme
+    @State private var narrow = false
 
     private var dark: Bool { scheme == .dark }
 
     var body: some View {
-        GeometryReader { geometry in
-            let narrow = geometry.size.width < 1050
-            VStack(spacing: 0) {
-                Header(store: store)
-                HStack(spacing: 6) {
-                    Sidebar(store: store, narrow: narrow)
-                    if store.section == .messaging || store.section == .teams {
-                        SpacesView(store: store)
-                            .frame(width: narrow ? 255 : 296)
-                            .background(panelBackground, in: RoundedRectangle(cornerRadius: 12))
-                    }
-                    Detail(store: store)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(panelBackground)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
+        VStack(spacing: 0) {
+            Header(store: store)
+            HStack(spacing: 6) {
+                Sidebar(store: store, narrow: narrow)
+                if store.section == .messaging || store.section == .teams {
+                    SpacesView(store: store)
+                        .frame(width: narrow ? 255 : 296)
+                        .background(panelBackground, in: RoundedRectangle(cornerRadius: 12))
                 }
-                .padding([.bottom, .trailing], 8)
+                Detail(store: store)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(panelBackground)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
             }
+            .padding([.bottom, .trailing], 8)
         }
+        .onGeometryChange(for: Bool.self) { $0.size.width < 1050 } action: { narrow = $0 }
         .background(LinearGradient(
             colors: dark ? [Color(white: 0.105), Color(white: 0.055)] : [Color(white: 0.94), Color(white: 0.97)],
             startPoint: .top, endPoint: .bottom
@@ -38,14 +37,20 @@ struct MainView: View {
             if panels.searching { SearchPanel(store: store, panels: panels) }
         }
         .sheet(item: $panels.sheet) { sheet in
-            switch sheet {
-            case .account: AccountSheet(store: store)
-            case .shortcuts: ShortcutsSheet()
-            case .explore: PublicSpacesSheet(store: store)
-            case .space(let kind, let email, let teamId):
-                NewSpaceSheet(store: store, kind: kind, email: email, teamId: teamId)
-            case .schedule(let roomId, let editing): NewMeetingSheet(store: store, roomId: roomId, editing: editing)
-            case .join: JoinMeetingSheet(store: store)
+            Group {
+                switch sheet {
+                case .account: AccountSheet(store: store)
+                case .shortcuts: ShortcutsSheet()
+                case .explore: PublicSpacesSheet(store: store)
+                case .space(let kind, let email, let teamId):
+                    NewSpaceSheet(store: store, kind: kind, email: email, teamId: teamId)
+                case .schedule(let roomId, let editing): NewMeetingSheet(store: store, roomId: roomId, editing: editing)
+                case .join: JoinMeetingSheet(store: store)
+                }
+            }
+            .onAppear {
+                // An earlier, unrelated failure would show in the sheet. Settings keeps it: it often opens because of it.
+                if sheet != .account { store.errorBanner = nil }
             }
         }
     }
@@ -59,6 +64,7 @@ struct MainView: View {
 private struct Header: View {
     let store: AppStore
     @Environment(Panels.self) private var panels
+    @State private var fullScreen = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -96,7 +102,9 @@ private struct Header: View {
             .buttonStyle(.plain)
             IconButton("Refresh (⌘R)", "arrow.clockwise") { Task { await store.syncAll() } }
         }
-        .padding(.leading, 86)
+        .padding(.leading, fullScreen ? 14 : 86) // Room for the traffic lights, which full screen hides.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { _ in fullScreen = true }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification)) { _ in fullScreen = false }
         .padding(.trailing, 14)
         .frame(height: 50)
     }
@@ -162,6 +170,8 @@ private struct Sidebar: View {
         .buttonStyle(.plain)
         .help(title)
         .accessibilityLabel(title)
+        .accessibilityValue(count > 0 ? "\(count) unread" : "")
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 
@@ -190,7 +200,7 @@ private struct Detail: View {
                     IconButton("Answer with video", "video.fill", tint: .webexGreen) { store.acceptIncomingCall(video: true) }
                 }
                 .padding(12)
-                .background(.green.opacity(0.14))
+                .background(Color.webexGreen.opacity(0.14))
             }
             if let call = store.activeCall, store.isCallMinimized {
                 CallMiniBar(store: store, call: call)
@@ -246,5 +256,6 @@ struct CreateMenu: View {
         }
         .iconMenu()
         .help("Add")
+        .accessibilityLabel("Add")
     }
 }

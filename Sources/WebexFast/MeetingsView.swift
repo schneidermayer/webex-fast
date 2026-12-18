@@ -49,7 +49,9 @@ struct MeetingsView: View {
                     let matches = space == nil || $0.roomId == space?.id
                     return matches && (list ? !$0.hasEnded(at: context.date) : Calendar.current.isDate($0.start, inSameDayAs: date))
                 }
-                if visible.isEmpty {
+                if store.meetings.isEmpty && store.connectionStatus == .connecting {
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if visible.isEmpty {
                     ContentUnavailableView("No meetings", systemImage: "calendar")
                 } else {
                     let days = Dictionary(grouping: visible) { Calendar.current.startOfDay(for: $0.start) }
@@ -62,7 +64,7 @@ struct MeetingsView: View {
                                     ForEach(days[day] ?? []) { meeting in
                                         Divider()
                                         row(meeting, now: context.date)
-                                            .background(.blue.opacity(highlighted == meeting.id ? 0.15 : 0))
+                                            .background(Color.webexBlue.opacity(highlighted == meeting.id ? 0.15 : 0))
                                             .id(meeting.id)
                                     }
                                 }
@@ -131,6 +133,8 @@ struct MeetingsView: View {
                 Button("Delete meeting…", role: .destructive) { deleting = meeting }
             } label: { Image(systemName: "ellipsis").frame(width: 24) }
             .iconMenu()
+            .help("More")
+            .accessibilityLabel("More")
         }
         .padding(.vertical, 13)
     }

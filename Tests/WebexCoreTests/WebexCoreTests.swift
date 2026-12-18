@@ -452,6 +452,35 @@ struct WebexCoreTests {
     }
 
     @MainActor
+    @Test func conversationKeyboardNavigation() async throws {
+        let store = try await demoStore()
+        let ids = store.sidebarSpaces.map(\.id)
+        #expect(ids == store.matchingSpaces.map(\.id))
+        await store.selectSpace(offset: 1)
+        #expect(store.selectedSpaceId == ids[1])
+        await store.selectSpace(offset: -5)
+        #expect(store.selectedSpaceId == ids[0])
+        store.favorite(ids[3])
+        #expect(store.sidebarSpaces.first?.id == ids[3])
+        await store.selectSpace(offset: -1)
+        #expect(store.selectedSpaceId == ids[3])
+
+        for id in ids { store.markRead(id) }
+        store.markRead(ids[1], unread: true)
+        store.markRead(ids[2], unread: true)
+        store.mute(ids[1])
+        await store.selectNextUnread()
+        #expect(store.selectedSpaceId == ids[2])
+        await store.selectNextUnread()
+        #expect(store.selectedSpaceId == ids[2])
+
+        await store.navigate(.teams)
+        #expect(store.sidebarSpaces.map(\.id) == ["ch-general", "ch-perf", "ch-releases"])
+        await store.selectSpace(offset: 1)
+        #expect(store.section == .teams)
+    }
+
+    @MainActor
     @Test func joinOnlyWebexLinksAndKeepActiveCall() throws {
         let store = try AppStore()
         for link in ["http://meet.webex.com/m", "https://webex.com.example.org", "https://user@webex.com",

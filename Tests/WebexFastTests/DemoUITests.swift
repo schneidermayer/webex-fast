@@ -64,6 +64,11 @@ final class DemoUITests {
         _ = try await element("AXTextField", "Write a message to Lukas Weber")
     }
 
+    @Test func nextUnreadConversation() async throws {
+        try await press("Next Unread Conversation", role: "AXMenuItem")
+        _ = try await element("AXTextField", "Write a message to Product launch")
+    }
+
     @Test func declineCall() async throws {
         try await press("Simulate Incoming Video Call", role: "AXMenuItem")
         try await see("Elena Novak is calling")
@@ -111,7 +116,7 @@ private extension AXUIElement {
     var role: String? { attribute(kAXRoleAttribute) as? String }
 
     func find(_ target: String, _ label: String) -> AXUIElement? {
-        if role == "AXMenuBarItem", attribute(kAXTitleAttribute) as? String != "Demo" { return nil }
+        if role == "AXMenuBarItem", !["Demo", "Navigate"].contains(attribute(kAXTitleAttribute) as? String) { return nil }
         if role == target {
             for name in [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute, kAXPlaceholderValueAttribute] {
                 if let value = attribute(name) as? String, value.hasSuffix(label) { return self }

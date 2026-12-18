@@ -13,6 +13,12 @@ struct DirectoryView: View {
     private var canLookUp: Bool { !calling && store.mode == .live && store.connectionStatus != .offline }
 
     var body: some View {
+        let rooms = calling ? [] : store.spaces.filter { $0.kind == .direct }
+        let people = calling ? [] : contacts(excluding: rooms)
+        let recents = calling ? store.recentCalls.filter { matches($0.title) } : []
+        let matchingRooms = (calling ? store.spaces : rooms).filter { room in
+            matches(room.title) || room.members.contains { $0.id != store.me.id && matches($0.email) }
+        }
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Text(store.section.rawValue).font(.title.bold())
@@ -31,21 +37,14 @@ struct DirectoryView: View {
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
-                    let rooms = calling ? [] : store.spaces.filter { $0.kind == .direct }
-                    let people = calling ? [] : contacts(excluding: rooms)
-                    if calling && !store.recentCalls.isEmpty {
+                    if !recents.isEmpty {
                         HStack {
                             Text("Recents").font(.headline)
                             Spacer()
                             Button("Clear history…") { confirmingClear = true }.buttonStyle(.borderless)
                         }
-                        ForEach(store.recentCalls.filter { matches($0.title) }) { recent in
-                            recentCall(recent)
-                        }
+                        ForEach(recents) { recentCall($0) }
                         Divider()
-                    }
-                    let matchingRooms = (calling ? store.spaces : rooms).filter { room in
-                        matches(room.title) || room.members.contains { $0.id != store.me.id && matches($0.email) }
                     }
                     if !matchingRooms.isEmpty { Text(calling ? "Call a space" : "Direct messages").font(.headline) }
                     ForEach(matchingRooms) { room in
@@ -69,12 +68,16 @@ struct DirectoryView: View {
                                 IconButton("Message", "bubble.left") { panels.sheet = .space(.direct, email: person.email) }
                             }
                         }
-                    } else if matchingRooms.isEmpty && !calling {
-                        ContentUnavailableView(
-                            "No matching contacts", systemImage: "person.crop.circle.badge.questionmark",
-                            description: canLookUp && results == nil ? Text("Press Return to search Webex.") : nil
-                        )
                     }
+                }
+            }
+            .overlay {
+                if recents.isEmpty && matchingRooms.isEmpty && people.isEmpty {
+                    ContentUnavailableView(
+                        calling ? "No calls" : "No matching contacts",
+                        systemImage: calling ? "phone" : "person.crop.circle.badge.questionmark",
+                        description: canLookUp && results == nil ? Text("Press Return to search Webex.") : nil
+                    )
                 }
             }
         }
