@@ -61,7 +61,8 @@ final class NativeCall {
     private(set) var isAnsweredElsewhere = false
     private var mediaReady = false
     private(set) var negotiated = false
-    private var restarted = false
+    private var restarts = 0
+    private var restarting = false
     private var choosingScreen = false
     private var sharing = false
     private var shares = 0
@@ -268,24 +269,26 @@ final class NativeCall {
         }
         let previous = locus
         locus = next
+        let sharedByOthers = next.isSharedByOthers(device: leg.device)
         var people = next.participants
         update { call in
             if let own = people.firstIndex(where: \.isSelf) {
                 people[own].isMuted = call.isMuted
                 people[own].isVideoOn = call.isVideoOn
-                people[own].isScreenSharing = call.isScreenSharing
+                // Marks a share from our other device.
+                people[own].isScreenSharing = call.isScreenSharing || people[own].isScreenSharing && sharedByOthers
             }
             call.participants = people
+            if next.isHandRaised != previous?.isHandRaised { call.isHandRaised = next.isHandRaised }
         }
-        if previous?.isSharedByOthers ?? false != next.isSharedByOthers {
-            let visible = next.isSharedByOthers
-            Task { await engine?.showShare(visible) }
+        if previous?.isSharedByOthers(device: leg.device) ?? false != sharedByOthers {
+            Task { await engine?.showShare(sharedByOthers) }
         }
-        if holdsFloor, next.isSharedByMe {
+        if holdsFloor, next.isSharedByMe(device: leg.device) {
             sawOwnShare = true
         } else if sharing, sawOwnShare {
             holdsFloor = false
-            update { $0.notice = next.isSharedByOthers ? "Someone else started sharing." : "Your screen share was stopped." }
+            update { $0.notice = sharedByOthers ? "Someone else started sharing." : "Your screen share was stopped." }
             stopSharing()
         }
         // Some meetings mute everyone who joins.
@@ -328,11 +331,16 @@ final class NativeCall {
         switch event {
         case .connected:
             mediaReady = true
-            restarted = false
+            restarts = 0
             refreshPhase()
         case .disconnected:
             mediaReady = false
             refreshPhase()
+            guard negotiated else { return }
+            // After a network change, the connection can take half a minute to fail on its own.
+            Task {
+                if await !wait(.seconds(5), every: .milliseconds(250), until: { mediaReady }), !over { reconnect() }
+            }
         case .failed:
             mediaReady = false
             refreshPhase()
@@ -348,16 +356,21 @@ final class NativeCall {
         }
     }
 
+    /// Restarts the connection up to three times until it connects again.
     private func reconnect() {
-        guard !restarted, negotiated else {
-            return end(.failed("The connection to the call was lost."))
-        }
-        restarted = true
+        guard !restarting else { return }
+        guard negotiated, restarts < 3 else { return end(.failed("The connection to the call was lost.")) }
+        restarts += 1
+        restarting = true
         enqueue { [self] in
-            for attempt in 1...3 {
-                do { return try await negotiate(restart: true) } catch where attempt < 3 && !over {
-                    try? await Task.sleep(for: .seconds(3))
-                } catch { end(.failed("The connection to the call was lost.")) }
+            do {
+                try await negotiate(restart: true)
+                restarting = false
+            } catch {
+                // The network may still be switching.
+                try? await Task.sleep(for: .seconds(3))
+                restarting = false
+                if !over { reconnect() }
             }
         }
     }
@@ -370,7 +383,9 @@ final class NativeCall {
         enqueue { [self] in
             do {
                 try await send()
-                if session()?.isMuted == false, locus?.isMutedByHost == true, let leg { try await client.liftHostMute(leg) }
+                if session()?.isMuted == false, locus?.isMutedByHost == true, let leg {
+                    try await client.controls(leg, ["audio": ["muted": false]])
+                }
             } catch {
                 guard !over, session()?.isMuted == false, locus?.isMutedByHost == true else { return }
                 update { $0.isMuted = true; $0.notice = "The host doesn’t allow you to unmute." }
@@ -393,6 +408,16 @@ final class NativeCall {
                 }
             } catch {
                 update { $0.isVideoOn = false; $0.notice = error.localizedDescription }
+            }
+        }
+    }
+
+    func syncHand() {
+        guard let raised = session()?.isHandRaised, let leg else { return }
+        Task {
+            do { try await client.controls(leg, ["hand": ["raised": .bool(raised)]]) } catch {
+                guard session()?.isHandRaised == raised else { return }
+                update { $0.isHandRaised = !raised; $0.notice = "Couldn’t \(raised ? "raise" : "lower") your hand." }
             }
         }
     }
@@ -444,10 +469,15 @@ final class NativeCall {
         stopping = Task { await engine?.stopSharing() }
         enqueue { [self] in
             await stopping?.value
-            let release = holdsFloor && locus?.isSharedByOthers != true
+            guard let leg else { return }
+            let release = holdsFloor && locus?.isSharedByOthers(device: leg.device) != true
             holdsFloor = false
             sawOwnShare = false
-            if release, let leg { try? await client.share(leg, granted: false) }
+            if release {
+                do { try await client.share(leg, granted: false) } catch {
+                    update { $0.notice = "Others may still see your screen. \(error.localizedDescription)" }
+                }
+            }
             do { try await negotiate() } catch { update { $0.notice = error.localizedDescription } }
         }
     }

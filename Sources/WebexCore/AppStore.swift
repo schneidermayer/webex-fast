@@ -73,7 +73,7 @@ public final class AppStore {
     }
     @ObservationIgnored var ringTimeout: Task<Void, Never>?
     @ObservationIgnored var silencedCalls = Set<String>()
-    @ObservationIgnored var waitingCalls: [URL: CallSession] = [:]
+    var waitingCalls: [URL: CallSession] = [:]
     /// Requests that end a call and must outlive it.
     @ObservationIgnored var farewells: [UUID: Task<Void, Never>] = [:]
     public internal(set) var recentCalls: [RecentCall] = []

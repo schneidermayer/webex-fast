@@ -319,6 +319,7 @@ public struct CallParticipant: Identifiable, Hashable, Sendable {
     public var isVideoOn: Bool
     public var isSpeaking: Bool
     public var isScreenSharing: Bool
+    public var isHandRaised: Bool
 
     public init(
         id: String,
@@ -327,7 +328,8 @@ public struct CallParticipant: Identifiable, Hashable, Sendable {
         isMuted: Bool = false,
         isVideoOn: Bool = false,
         isSpeaking: Bool = false,
-        isScreenSharing: Bool = false
+        isScreenSharing: Bool = false,
+        isHandRaised: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -336,6 +338,7 @@ public struct CallParticipant: Identifiable, Hashable, Sendable {
         self.isVideoOn = isVideoOn
         self.isSpeaking = isSpeaking
         self.isScreenSharing = isScreenSharing
+        self.isHandRaised = isHandRaised
     }
 }
 

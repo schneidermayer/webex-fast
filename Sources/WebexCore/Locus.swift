@@ -100,10 +100,18 @@ struct Locus: Equatable, Sendable {
     }
 
     var content: JSON { json.mediaShares.array.first { $0.name == "content" } ?? .null }
-    var sharer: String? { content.floor.disposition == "GRANTED" ? content.floor.beneficiary.id.string : nil }
-    var isSharedByOthers: Bool { sharer.map { $0 != me.id.string } ?? false }
-    var isSharedByMe: Bool { sharer != nil && sharer == me.id.string }
+    private var floor: JSON { content.floor.disposition == "GRANTED" ? content.floor.beneficiary : .null }
+    var sharer: String? { floor.id.string }
+
+    /// One person can share from another of their devices.
+    func isSharedByMe(device: URL) -> Bool {
+        sharer != nil && sharer == me.id.string && floor.deviceUrl.url.map { $0 == device } ?? true
+    }
+
+    func isSharedByOthers(device: URL) -> Bool { sharer != nil && !isSharedByMe(device: device) }
+
     var isMutedByHost: Bool { me.controls.audio.muted.bool ?? false }
+    var isHandRaised: Bool { me.controls.hand.raised.bool ?? false }
 
     var participants: [CallParticipant] {
         json.participants.array.filter { $0.state == "JOINED" && $0.removed.bool != true }.map { person in
@@ -114,7 +122,8 @@ struct Locus: Equatable, Sendable {
             }
             return CallParticipant(
                 id: id, name: person.person.name.string ?? "Guest", isSelf: person.identity == me.identity,
-                isMuted: !sends("audio"), isVideoOn: sends("video"), isScreenSharing: id == sharer
+                isMuted: !sends("audio"), isVideoOn: sends("video"), isScreenSharing: id == sharer,
+                isHandRaised: person.controls.hand.raised.bool ?? false
             )
         }
     }

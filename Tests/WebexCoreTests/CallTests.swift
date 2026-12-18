@@ -222,7 +222,11 @@ struct LocusTests {
         let floor = LocusClient.floorBody(granted: true, me: me, device: device).floor
         #expect(floor.disposition == "GRANTED")
         #expect(floor.beneficiary.devices == [LocusClient.device(device)])
-        #expect(LocusClient.floorBody(granted: false, me: me, device: device) == ["floor": ["disposition": "RELEASED"]])
+        let release = LocusClient.floorBody(granted: false, me: me, device: device).floor
+        #expect(release.disposition == "RELEASED")
+        #expect(release.beneficiary == floor.beneficiary)
+        #expect(release.requester == floor.requester)
+        #expect(release.shareInstanceId == .null)
         #expect(LocusClient.callId(me) == "11111111-2222-3333-4444-555555555555")
     }
 }
@@ -405,15 +409,104 @@ struct NativeCallTests {
         #expect(!CallServer.requests.contains { $0.body.floor.disposition == "RELEASED" })
     }
 
-    @Test func lostMediaRestartsOnce() async throws {
+    @Test func aShareFromOurOtherDeviceIsShown() async throws {
         let updates = try start(.person("elena@example.org"))
         defer { updates.cancel() }
         try await connect()
+        store.toggleScreenShare()
+        await until("takes the floor") { store.native?.sawOwnShare == true }
+        #expect(store.activeCall?.participants.first(where: \.isSelf)?.isScreenSharing == true)
+
+        await sendUpdate { locus in
+            var share = locus.mediaShares.array[0]
+            share["floor"] = ["disposition": "GRANTED", "beneficiary": ["id": "me", "deviceUrl": "https://wdm-k.wbx2.com/wdm/api/v1/devices/other"]]
+            locus["mediaShares"] = [share]
+        }
+        await until("gives way") { store.activeCall?.isScreenSharing == false && engine.log.contains("show") }
+        #expect(engine.log.contains("unshare"))
+        #expect(store.activeCall?.notice == "Someone else started sharing.")
+        #expect(store.activeCall?.participants.first(where: \.isSelf)?.isScreenSharing == true)
+        await until("stops sending") { CallServer.requests.contains { $0.local.roapMessage.seq == 3 } }
+        #expect(!CallServer.requests.contains { $0.body.floor.disposition == "RELEASED" })
+    }
+
+    @Test func stoppingAShareReleasesTheFloor() async throws {
+        let updates = try start(.person("elena@example.org"))
+        defer { updates.cancel() }
+        try await connect()
+        store.toggleScreenShare()
+        await until("takes the floor") { store.native?.sawOwnShare == true }
+        store.toggleScreenShare()
+        await until("releases") { CallServer.requests.contains { $0.body.floor.disposition == "RELEASED" } }
+        let release = try #require(CallServer.requests.last { $0.body.floor != .null }?.body.floor)
+        #expect(release.beneficiary.devices == [LocusClient.device(CallServer.device)])
+    }
+
+    @Test func handsAreRaisedAndShown() async throws {
+        CallServer.change { state in
+            var people = state.locus.participants.array
+            var kai = people[1]
+            kai["id"] = "kai"
+            kai["identity"] = "kai-identity"
+            kai["person"] = ["name": "Kai"]
+            kai["state"] = "JOINED"
+            kai["controls"] = ["hand": ["raised": true]]
+            people.append(kai)
+            state.locus["participants"] = .array(people)
+        }
+        let updates = try start(.space("r1"))
+        defer { updates.cancel() }
+        try await connect()
+        #expect(store.activeCall?.canRaiseHand == true)
+        #expect(store.activeCall?.participants.first { $0.name == "Kai" }?.isHandRaised == true)
+        store.toggleHandRaise()
+        await until("raises") {
+            CallServer.requests.contains { $0.method == "PATCH" && $0.body == ["hand": ["raised": true]] }
+        }
+        func raise(_ raised: Bool) async {
+            await sendUpdate { locus in
+                locus.updateSelf(["controls": ["hand": ["raised": .bool(raised)]]])
+                var people = locus.participants.array
+                people[0]["controls"] = locus["self"].controls
+                locus["participants"] = .array(people)
+            }
+            await until("shows the hand") { store.activeCall?.participants.first(where: \.isSelf)?.isHandRaised == raised }
+        }
+        await raise(true)
+        #expect(store.activeCall?.isHandRaised == true)
+        await raise(false)
+        #expect(store.activeCall?.isHandRaised == false)
+    }
+
+    @Test func lostMediaRestartsUpToThreeTimes() async throws {
+        let updates = try start(.person("elena@example.org"))
+        defer { updates.cancel() }
+        try await connect()
+        func restarts() -> Int { engine.log.filter { $0 == "restart" }.count }
         try media(.failed)
         #expect(store.activeCall?.phase == .reconnecting)
-        await until("restarts") { engine.log.contains("restart") }
+        await until("restarts") { restarts() == 1 && engine.log.last == "accept" }
+        try media(.connected)
+        #expect(store.activeCall?.phase == .connected)
+        for attempt in 1...3 {
+            try media(.failed)
+            await until("restarts again") { restarts() == attempt + 1 && engine.log.last == "accept" }
+        }
+        #expect(store.activeCall?.phase == .reconnecting)
         try media(.failed)
         await until("gives up") { store.activeCall?.phase == .failed("The connection to the call was lost.") }
+        #expect(restarts() == 4)
+    }
+
+    @Test func aLongDisconnectRestarts() async throws {
+        let updates = try start(.person("elena@example.org"))
+        defer { updates.cancel() }
+        try await connect()
+        try media(.disconnected)
+        #expect(store.activeCall?.phase == .reconnecting)
+        let deadline = ContinuousClock.now + .seconds(7)
+        while !engine.log.contains("restart"), .now < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(engine.log.contains("restart"))
     }
 
     @Test func rejectedMeetingsOpenTheirPage() async throws {
@@ -640,12 +733,49 @@ struct NativeCallTests {
         }
         CallServer.change { $0.otherCalls[url.path] = call("JOINED") }
         await client.receive(.changed(url, elements: []))
-        await until("mentions the caller") { store.activeCall?.notice == "Elena is calling." }
+        await until("shows the caller") { store.waitingCall?.address == url }
         #expect(store.incomingCall == nil)
         await setPeer("DECLINED")
         await until("offers the waiting call") { store.incomingCall?.address == url }
         CallServer.change { $0.otherCalls[url.path] = call("LEFT") }
         await client.receive(.changed(url, elements: []))
         await until("is missed") { store.recentCalls.first?.direction == .missed }
+    }
+
+    private func waiting() async throws -> URL {
+        let url = try #require(URL(string: "\(CallServer.host)/loci/99999999-2222-3333-4444-555555555555"))
+        var json = CallServer.locus(me: "IDLE", peer: "JOINED", alert: "FULL", creator: false)
+        json["url"] = .string(url.absoluteString)
+        json["conversationUrl"] = nil
+        json["sequence"] = nil
+        CallServer.change { $0.otherCalls[url.path] = json }
+        await client.receive(.changed(url, elements: []))
+        await until("waits") { store.waitingCall?.address == url }
+        return url
+    }
+
+    @Test func aWaitingCallerCanBeDeclined() async throws {
+        let updates = try start(.person("elena@example.org"))
+        defer { updates.cancel() }
+        try await connect()
+        let url = try await waiting()
+        store.declineIncomingCall()
+        await until("declines") { CallServer.requests.contains { $0.path == url.path + "/participant/decline" } }
+        #expect(store.waitingCall == nil)
+        #expect(store.activeCall?.phase == .connected)
+        #expect(store.recentCalls.map(\.direction) == [.declined])
+    }
+
+    @Test func endingTheCallAnswersTheWaitingCaller() async throws {
+        let updates = try start(.person("elena@example.org"))
+        defer { updates.cancel() }
+        try await connect()
+        let url = try await waiting()
+        store.acceptIncomingCall(video: false)
+        await until("leaves") { request("/participant/me/leave") }
+        #expect(store.activeCall?.address == url)
+        #expect(store.activeCall?.incoming == true)
+        #expect(store.waitingCall == nil)
+        #expect(store.recentCalls.map(\.direction) == [.outgoing])
     }
 }
