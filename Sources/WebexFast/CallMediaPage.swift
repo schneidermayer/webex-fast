@@ -140,6 +140,8 @@ final class CallMediaPage: NSObject, CallMediaEngine, WKScriptMessageHandler, WK
         view.navigationDelegate = nil
         view.evaluateJavaScript("close()") { [view] _, _ in
             view.configuration.userContentController.removeScriptMessageHandler(forName: "call")
+            // Leaving the page makes WebKit dismiss a screen picker that is still open.
+            view.loadHTMLString("", baseURL: nil)
         }
     }
 
